@@ -994,7 +994,7 @@ impl MainWindow {
     fn prompt_device_password(self: &Rc<Self>, target: String, alias: String) {
         let dialog = gtk4::Window::builder()
             .title(tr("输入访问密码", "Enter Access Password"))
-            .transient_for(&self.window)
+            .transient_for(&self.win)
             .modal(true)
             .resizable(false)
             .default_width(400)
