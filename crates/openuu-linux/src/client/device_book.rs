@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::models::{app_config_dir, SavedDevice};
+use crate::models::{app_config_dir, format_target_for_display, SavedDevice};
 
 pub struct DeviceBookStore {
     path: PathBuf,
@@ -11,7 +11,10 @@ pub struct DeviceBookStore {
 
 impl DeviceBookStore {
     pub fn load() -> Self {
-        let path = app_config_dir().join("device_book.json");
+        Self::load_from(app_config_dir().join("device_book.json"))
+    }
+
+    pub fn load_from(path: PathBuf) -> Self {
         let list: Vec<SavedDevice> = std::fs::read_to_string(&path)
             .ok()
             .and_then(|raw| serde_json::from_str(&raw).ok())
@@ -63,7 +66,7 @@ impl DeviceBookStore {
                     SavedDevice {
                         id: uuid::Uuid::new_v4().to_string(),
                         alias: if alias.trim().is_empty() {
-                            clean_target.to_string()
+                            format_target_for_display(clean_target)
                         } else {
                             alias.trim().to_string()
                         },
@@ -72,6 +75,7 @@ impl DeviceBookStore {
                         endpoint_id: endpoint_id.trim().to_string(),
                         os: os.trim().to_string(),
                         last_connected_ms: now_ms,
+                        allow_inbound: false,
                     },
                 );
             }
@@ -90,5 +94,29 @@ impl DeviceBookStore {
         if let Ok(json) = serde_json::to_string_pretty(list) {
             let _ = std::fs::write(&self.path, json);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upsert_keeps_full_ticket_target_and_uses_compact_default_alias() {
+        let path = std::env::temp_dir().join(format!(
+            "openuu-device-book-test-{}.json",
+            uuid::Uuid::new_v4()
+        ));
+        let store = DeviceBookStore::load_from(path.clone());
+        let long_ticket = format!("openuu://{}", "x".repeat(740));
+
+        store.upsert(&long_ticket, "", "123456", "", "");
+        let list = store.list();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].target, long_ticket);
+        assert!(list[0].alias.chars().count() < 40);
+        assert!(list[0].alias.starts_with("openuu://"));
+
+        let _ = std::fs::remove_file(path);
     }
 }

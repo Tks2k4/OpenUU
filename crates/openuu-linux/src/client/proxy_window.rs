@@ -27,8 +27,8 @@ use crate::client::session::{RemotePeerSession, SessionUiEvent};
 use crate::i18n::tr;
 use crate::keycode::{build_client_modifiers, MOD_CMD, MOD_CTRL};
 use crate::models::{
-    KeyboardInputMode, LinuxPrefs, RemoteAppSummary, WindowTopologyItem, FULL_DESKTOP_WINDOW_ID,
-    LOCKED_ORIGINAL,
+    display_device_label, KeyboardInputMode, LinuxPrefs, RemoteAppSummary, WindowTopologyItem,
+    FULL_DESKTOP_WINDOW_ID, LOCKED_ORIGINAL,
 };
 
 struct ChildOverlayEntry {
@@ -57,6 +57,7 @@ struct ActiveProxyWindow {
 pub struct SessionWindowController {
     app: gtk4::Application,
     session: Arc<RemotePeerSession>,
+    display_target: String,
     clipboard: ClipboardSyncManager,
     prefs: Rc<RefCell<LinuxPrefs>>,
     library_win: gtk4::Window,
@@ -72,11 +73,13 @@ impl SessionWindowController {
     pub fn present(
         app: &gtk4::Application,
         session: Arc<RemotePeerSession>,
+        alias: &str,
         prefs: Rc<RefCell<LinuxPrefs>>,
     ) -> Rc<Self> {
+        let display_target = display_device_label(alias, session.target());
         let library_win = gtk4::Window::builder()
             .application(app)
-            .title(format!("OpenUU — {}", session.target()))
+            .title(format!("OpenUU — {display_target}"))
             .default_width(680)
             .default_height(560)
             .build();
@@ -104,6 +107,8 @@ impl SessionWindowController {
             "Handshaking & fetching remote applications...",
         )));
         status_banner.set_xalign(0.0);
+        status_banner.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+        status_banner.set_max_width_chars(60);
         status_banner.add_css_class("dim-label");
 
         let search_entry = gtk4::SearchEntry::new();
@@ -129,6 +134,7 @@ impl SessionWindowController {
         let ctrl = Rc::new(Self {
             app: app.clone(),
             session: session.clone(),
+            display_target,
             clipboard: ClipboardSyncManager::new(),
             prefs,
             library_win: library_win.clone(),
@@ -218,7 +224,7 @@ impl SessionWindowController {
                 self.status_banner.set_text(&format!(
                     "{}: {} ({}: {})",
                     tr("已连接至", "Connected to"),
-                    self.session.target(),
+                    self.display_target,
                     tr("运行中应用", "Running apps"),
                     running_cnt
                 ));
@@ -394,6 +400,8 @@ impl SessionWindowController {
             title_box.set_hexpand(true);
             let name_lbl = gtk4::Label::new(Some(&app_info.name));
             name_lbl.set_xalign(0.0);
+            name_lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            name_lbl.set_max_width_chars(44);
             name_lbl.add_css_class("heading");
 
             let sub_text = if app_info.is_installed_only {
@@ -410,6 +418,7 @@ impl SessionWindowController {
             let sub_lbl = gtk4::Label::new(Some(&sub_text));
             sub_lbl.set_xalign(0.0);
             sub_lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            sub_lbl.set_max_width_chars(44);
             sub_lbl.add_css_class("dim-label");
 
             title_box.append(&name_lbl);

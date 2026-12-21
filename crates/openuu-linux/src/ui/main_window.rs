@@ -19,10 +19,27 @@ use crate::host::platform::{
 };
 use crate::i18n::{set_language, tr, AppLanguage};
 use crate::models::{
-    app_config_dir, DeviceProbeQuery, DeviceProbeResult, KeyboardInputMode, LinuxPrefs,
-    WanConfigModel,
+    app_config_dir, display_device_label, format_target_for_display, DeviceProbeQuery,
+    DeviceProbeResult, KeyboardInputMode, LinuxPrefs, WanConfigModel,
 };
 use crate::ui::tray::{spawn_system_tray, TrayCommand};
+
+fn configure_ellipsized_label(
+    label: &gtk4::Label,
+    mode: gtk4::pango::EllipsizeMode,
+    max_width_chars: i32,
+) {
+    label.set_xalign(0.0);
+    label.set_ellipsize(mode);
+    label.set_max_width_chars(max_width_chars);
+}
+
+fn configure_wrapped_label(label: &gtk4::Label, max_width_chars: i32) {
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+    label.set_max_width_chars(max_width_chars);
+}
 
 /// Trait allowing `MainWindow` to control the local Host coordinator cleanly.
 pub trait HostUiController: Send + Sync {
@@ -77,6 +94,7 @@ impl MainWindow {
         let split = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         let stack = gtk4::Stack::new();
         stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
+        stack.set_hhomogeneous(false);
         stack.set_hexpand(true);
         stack.set_vexpand(true);
 
@@ -102,7 +120,7 @@ impl MainWindow {
         pin_label.set_selectable(true);
 
         let host_status_label = gtk4::Label::new(None);
-        host_status_label.set_xalign(0.0);
+        configure_wrapped_label(&host_status_label, 64);
         host_status_label.add_css_class("dim-label");
 
         let lan_list_box = gtk4::ListBox::new();
@@ -118,8 +136,7 @@ impl MainWindow {
         trusted_list_box.add_css_class("boxed-list");
 
         let perm_summary_label = gtk4::Label::new(None);
-        perm_summary_label.set_xalign(0.0);
-        perm_summary_label.set_wrap(true);
+        configure_wrapped_label(&perm_summary_label, 64);
 
         let mw = Rc::new(Self {
             app: app.clone(),
@@ -546,7 +563,7 @@ impl MainWindow {
         let recheck_btn = gtk4::Button::with_label(tr("重新检测", "Re-check"));
 
         let ext_feedback = gtk4::Label::new(None);
-        ext_feedback.set_xalign(0.0);
+        configure_wrapped_label(&ext_feedback, 64);
         ext_feedback.add_css_class("dim-label");
 
         {
@@ -812,7 +829,7 @@ impl MainWindow {
 
         let save_wan_btn = gtk4::Button::with_label(tr("保存网络配置", "Save WAN Config"));
         let wan_status = gtk4::Label::new(None);
-        wan_status.set_xalign(0.0);
+        configure_wrapped_label(&wan_status, 64);
         wan_status.add_css_class("dim-label");
 
         {
@@ -872,7 +889,7 @@ impl MainWindow {
             CoreBridge::core_version()
         )));
         upd_lbl.set_hexpand(true);
-        upd_lbl.set_xalign(0.0);
+        configure_wrapped_label(&upd_lbl, 64);
         upd_lbl.set_selectable(true);
 
         {
@@ -938,8 +955,12 @@ impl MainWindow {
             Ok(session) => {
                 self.device_book.upsert(target, alias, pin, "", "");
                 self.refresh_device_book(None);
-                let win_ctrl =
-                    SessionWindowController::present(&self.app, session, self.prefs.clone());
+                let win_ctrl = SessionWindowController::present(
+                    &self.app,
+                    session,
+                    alias,
+                    self.prefs.clone(),
+                );
                 self.active_sessions.borrow_mut().push(win_ctrl);
             }
             Err(err) => {
@@ -1013,12 +1034,12 @@ impl MainWindow {
             let info = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
             info.set_hexpand(true);
             let name = gtk4::Label::new(Some(&format!("{} ({})", peer.device_name, peer.os)));
-            name.set_xalign(0.0);
+            configure_ellipsized_label(&name, gtk4::pango::EllipsizeMode::End, 44);
             name.add_css_class("heading");
 
             let target = peer.preferred_target();
-            let sub = gtk4::Label::new(Some(&target));
-            sub.set_xalign(0.0);
+            let sub = gtk4::Label::new(Some(&format_target_for_display(&target)));
+            configure_ellipsized_label(&sub, gtk4::pango::EllipsizeMode::Middle, 44);
             sub.add_css_class("dim-label");
             info.append(&name);
             info.append(&sub);
@@ -1077,11 +1098,13 @@ impl MainWindow {
 
             let info = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
             info.set_hexpand(true);
-            let name = gtk4::Label::new(Some(&format!("{}{online_badge}", dev.alias)));
-            name.set_xalign(0.0);
+            let display_alias = display_device_label(&dev.alias, &dev.target);
+            let display_target = format_target_for_display(&dev.target);
+            let name = gtk4::Label::new(Some(&format!("{display_alias}{online_badge}")));
+            configure_ellipsized_label(&name, gtk4::pango::EllipsizeMode::Middle, 44);
             name.add_css_class("heading");
-            let sub = gtk4::Label::new(Some(&dev.target));
-            sub.set_xalign(0.0);
+            let sub = gtk4::Label::new(Some(&display_target));
+            configure_ellipsized_label(&sub, gtk4::pango::EllipsizeMode::Middle, 44);
             sub.add_css_class("dim-label");
             info.append(&name);
             info.append(&sub);
@@ -1172,7 +1195,7 @@ impl MainWindow {
 
             let lbl = gtk4::Label::new(Some(&format!("{} ({})", peer.device_name, peer.device_id)));
             lbl.set_hexpand(true);
-            lbl.set_xalign(0.0);
+            configure_ellipsized_label(&lbl, gtk4::pango::EllipsizeMode::Middle, 44);
 
             let rev_btn = gtk4::Button::with_label(tr("撤销信任", "Revoke"));
             let m = self.clone();

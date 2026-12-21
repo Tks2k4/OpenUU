@@ -14,8 +14,8 @@ use crate::bridge::{BridgeEvent, CoreBridge};
 use crate::media::audio_player::AudioStreamPlayer;
 use crate::media::video_decoder::VideoStreamDecoder;
 use crate::models::{
-    ClientStreamQualityConfig, ControlEvent, EncodedVideoPacket, RemoteAppSummary,
-    WindowTopologyItem, FULL_DESKTOP_BUNDLE_ID, FULL_DESKTOP_WINDOW_ID,
+    format_target_for_display, ClientStreamQualityConfig, ControlEvent, EncodedVideoPacket,
+    RemoteAppSummary, WindowTopologyItem, FULL_DESKTOP_BUNDLE_ID, FULL_DESKTOP_WINDOW_ID,
 };
 
 #[derive(Debug, Clone)]
@@ -132,10 +132,11 @@ impl RemotePeerSession {
         thread::Builder::new()
             .name("openuu-client-dial".to_string())
             .spawn(move || {
+                let display_target = format_target_for_display(&target_owned);
                 let _ = sess_worker
                     .ui_tx
                     .try_send(SessionUiEvent::StatusChanged(format!(
-                        "Connecting to {target_owned}..."
+                        "Connecting to {display_target}..."
                     )));
                 match sess_worker
                     .bridge

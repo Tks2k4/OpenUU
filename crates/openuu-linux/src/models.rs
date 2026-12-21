@@ -588,6 +588,73 @@ pub struct SavedDevice {
     pub allow_inbound: bool,
 }
 
+/// Returns a compact, UI-safe display string for a connection target.
+///
+/// Full `openuu://` tickets can exceed 700 characters; displaying them verbatim in GTK4
+/// labels or window titles forces huge minimum window widths and leaks the full ticket.
+/// The underlying `target` stored for reconnecting is never modified by this helper.
+pub fn format_target_for_display(target: &str) -> String {
+    let clean = target.trim();
+    if clean.is_empty() {
+        return String::new();
+    }
+
+    let is_ticket = clean
+        .get(..9)
+        .map(|p| p.eq_ignore_ascii_case("openuu://"))
+        .unwrap_or(false);
+    if is_ticket {
+        let payload = &clean[9..];
+        let char_count = payload.chars().count();
+        if char_count > 24 {
+            let head: String = payload.chars().take(10).collect();
+            let tail: String = payload
+                .chars()
+                .rev()
+                .take(8)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            return format!("openuu://{head}…{tail}");
+        }
+        return clean.to_string();
+    }
+
+    let char_count = clean.chars().count();
+    if char_count > 48 {
+        let head: String = clean.chars().take(24).collect();
+        let tail: String = clean
+            .chars()
+            .rev()
+            .take(12)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        return format!("{head}…{tail}");
+    }
+
+    clean.to_string()
+}
+
+/// Returns a compact display name for a device, falling back to a shortened target when
+/// no friendly alias is set (or when legacy saved data stored a raw `openuu://` ticket as alias).
+pub fn display_device_label(alias: &str, target: &str) -> String {
+    let clean_alias = alias.trim();
+    if !clean_alias.is_empty() {
+        let alias_is_ticket = clean_alias
+            .get(..9)
+            .map(|p| p.eq_ignore_ascii_case("openuu://"))
+            .unwrap_or(false);
+        if alias_is_ticket {
+            return format_target_for_display(clean_alias);
+        }
+        return clean_alias.to_string();
+    }
+    format_target_for_display(target)
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DeviceProbeQuery {
     pub id: String,
@@ -730,5 +797,39 @@ impl LinuxPrefs {
 
     pub fn effective_keyboard_mode(&self) -> KeyboardInputMode {
         KeyboardInputMode::from_env_override().unwrap_or(self.keyboard_mode)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_target_for_display_shortens_long_openuu_tickets() {
+        let ticket = format!("openuu://{}", "a".repeat(740));
+        let display = format_target_for_display(&ticket);
+        assert!(display.starts_with("openuu://aaaaaaaaaa…aaaaaaaa"));
+        assert!(display.chars().count() < 40);
+    }
+
+    #[test]
+    fn format_target_for_display_preserves_short_targets() {
+        assert_eq!(format_target_for_display("123 456 789"), "123 456 789");
+        assert_eq!(format_target_for_display("192.168.1.10:39481"), "192.168.1.10:39481");
+        assert_eq!(format_target_for_display("openuu://short123"), "openuu://short123");
+    }
+
+    #[test]
+    fn display_device_label_handles_legacy_ticket_alias() {
+        let ticket = format!("openuu://{}", "b".repeat(740));
+        assert_eq!(display_device_label("My MacBook", &ticket), "My MacBook");
+        assert_eq!(
+            display_device_label("", &ticket),
+            format_target_for_display(&ticket)
+        );
+        assert_eq!(
+            display_device_label(&ticket, &ticket),
+            format_target_for_display(&ticket)
+        );
     }
 }
