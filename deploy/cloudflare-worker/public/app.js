@@ -1477,7 +1477,6 @@
     bindMirrorBar();
     syncRelease();
 
-    bindCopy("copy-xattr", () => "xattr -cr /Applications/OpenUU.app", "faq.copy_cmd");
     bindCopy("copy-prompt", () => getSelfHostPrompt(), "faq.copy_prompt");
     bindCopy(
       ["copy-hm-prompt", "copy-hm-prompt-modal"],

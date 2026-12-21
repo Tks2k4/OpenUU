@@ -35,7 +35,7 @@
   <meta property="og:image" content="https://openuu.1kb.ren/assets/single-window-mode.webp" />
   <meta name="twitter:card" content="summary_large_image" />
 
-  <link rel="stylesheet" href="/styles.css?v=20261217-3" />
+  <link rel="stylesheet" href="/styles.css?v=20261221-1" />
   <style>
     .hm-verify{margin-top:18px;padding:11px 15px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.78);display:flex;align-items:center;gap:9px;font-size:.79rem;line-height:1.58;color:var(--ink-secondary)}
     .hm-verify svg{flex-shrink:0;color:var(--accent-ink)}
@@ -1606,20 +1606,12 @@
         <div class="faq-wrap" data-reveal>
           <details class="faq-item" open>
             <summary>
-              <span data-i18n="faq.q1">Mac / Windows 第一次打开弹出系统安全提醒怎么办？</span>
+              <span data-i18n="faq.q1">Windows 第一次打开弹出系统安全提醒怎么办？</span>
               <span class="faq-plus" aria-hidden="true">+</span>
             </summary>
-            <div class="faq-body">
-              <div data-i18n-html="faq.a1_intro">
-                这是因为 OpenUU 是个人免费开源作品（全部源码公开），暂时没有每年付费购买苹果或微软的商业签名证书，属于系统的正常首次提醒。<br />
-                <strong>Windows 电脑：</strong>双击运行安装版 <code>OpenUU-*-Setup.exe</code>（或解压便携版双击 <code>OpenUU.exe</code>），若弹出蓝色 SmartScreen 窗口，点击<strong>「更多信息」→「仍要运行」</strong>即可（若需远控以管理员权限运行的软件窗口，可在设置内一键以管理员身份重启）。<br />
-                <strong>Mac 电脑（方式一）：</strong>在弹窗点「完成」，然后打开<strong>「系统设置 → 隐私与安全性」</strong>，滑到最底部点<strong>「仍要打开」</strong>。<br />
-                <strong>Mac 电脑（方式二，最快）：</strong>把 OpenUU 拖进「应用程序」文件夹后，打开「终端」粘贴下面这行命令回车：
-              </div>
-              <div class="cmd-inline">
-                <code>xattr -cr /Applications/OpenUU.app</code>
-                <button type="button" class="btn btn-sm btn-secondary" id="copy-xattr" data-i18n="faq.copy_cmd">复制命令</button>
-              </div>
+            <div class="faq-body" data-i18n-html="faq.a1_intro">
+              这是因为 OpenUU 是个人免费开源作品（全部源码公开），Windows 版暂时没有每年付费购买微软的商业签名证书，属于系统的正常首次提醒。<br />
+              <strong>Windows 电脑：</strong>双击运行安装版 <code>OpenUU-*-Setup.exe</code>（或解压便携版双击 <code>OpenUU.exe</code>），若弹出蓝色 SmartScreen 窗口，点击<strong>「更多信息」→「仍要运行」</strong>即可（若需远控以管理员权限运行的软件窗口，可在设置内一键以管理员身份重启）。
             </div>
           </details>
 
@@ -1629,7 +1621,7 @@
               <span class="faq-plus" aria-hidden="true">+</span>
             </summary>
             <div class="faq-body" data-i18n-html="faq.a7">
-              网页版（<code>/web/</code>）是免安装的控制端，支持新版 Chrome、Edge、Safari 26+ 和 Firefox；Chrome / Edge 116+ 还支持置顶画中画和安装为 PWA。如果你只想控制别的电脑，又不想处理 macOS / Windows 的首次安全提示，直接用网页版即可。被控的那台电脑仍需安装 OpenUU。也可以下载 <code>Web-Client.zip</code> 部署到自己的服务器。
+              网页版（<code>/web/</code>）是免安装的控制端，支持新版 Chrome、Edge、Safari 26+ 和 Firefox；Chrome / Edge 116+ 还支持置顶画中画和安装为 PWA。如果你只想控制别的电脑，又不想处理 Windows 的首次安全提示，直接用网页版即可。被控的那台电脑仍需安装 OpenUU。也可以下载 <code>Web-Client.zip</code> 部署到自己的服务器。
             </div>
           </details>
 
@@ -1884,8 +1876,8 @@
     </div>
   </div>
 
-  <script src="/i18n.js?v=20261217-3" defer></script>
-  <script src="/app.js?v=20261217-3" defer></script>
-  <script src="/sphere.js?v=20261217-3" defer></script>
+  <script src="/i18n.js?v=20261221-1" defer></script>
+  <script src="/app.js?v=20261221-1" defer></script>
+  <script src="/sphere.js?v=20261221-1" defer></script>
 </body>
 </html>

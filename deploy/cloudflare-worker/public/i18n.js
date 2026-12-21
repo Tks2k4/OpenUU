@@ -501,9 +501,8 @@
       "dl.sub_rel": "GitHub Releases 全部版本 ›",
 
       "faq.h2": "常见问题",
-      "faq.q1": "Mac / Windows 第一次打开弹出系统安全提醒怎么办？",
-      "faq.a1_intro": "这是因为 OpenUU 是个人免费开源作品（全部源码公开），暂时没有每年付费购买苹果或微软的商业签名证书，属于系统的正常首次提醒。<br /><strong>Windows 电脑：</strong>双击运行安装版 <code>OpenUU-*-Setup.exe</code>（或解压便携版双击 <code>OpenUU.exe</code>），若弹出蓝色 SmartScreen 窗口，点击<strong>「更多信息」→「仍要运行」</strong>即可（若需远控以管理员权限运行的软件窗口，可在设置内一键以管理员身份重启）。<br /><strong>Mac 电脑（方式一）：</strong>在弹窗点「完成」，然后打开<strong>「系统设置 → 隐私与安全性」</strong>，滑到最底部点<strong>「仍要打开」</strong>。<br /><strong>Mac 电脑（方式二，最快）：</strong>把 OpenUU 拖进「应用程序」文件夹后，打开「终端」粘贴下面这行命令回车：",
-      "faq.copy_cmd": "复制命令",
+      "faq.q1": "Windows 第一次打开弹出系统安全提醒怎么办？",
+      "faq.a1_intro": "这是因为 OpenUU 是个人免费开源作品（全部源码公开），Windows 版暂时没有每年付费购买微软的商业签名证书，属于系统的正常首次提醒。<br /><strong>Windows 电脑：</strong>双击运行安装版 <code>OpenUU-*-Setup.exe</code>（或解压便携版双击 <code>OpenUU.exe</code>），若弹出蓝色 SmartScreen 窗口，点击<strong>「更多信息」→「仍要运行」</strong>即可（若需远控以管理员权限运行的软件窗口，可在设置内一键以管理员身份重启）。",
       "faq.copied": "已复制",
       "faq.q2": "安卓手机怎么开启被控？能不能把多个手机 App 和微信分身拉成独立窗口？",
       "faq.a2": "安卓被控端有<strong>两种模式</strong>，都不需要数据线或额外辅助工具：<ul class=\"faq-list\"><li><strong>基础整屏模式（即开即用）：</strong>开启「OpenUU 远程触控服务」后点「开启被控」，在电脑上查看并操控整台手机屏幕。</li><li><strong>多窗口增强模式（推荐）：</strong>在首页切到「多窗口增强模式」，通过 Android 11+ 的「无线调试」在通知栏输入一次 6 位配对码即可激活（手机重启前有效；已 Root 设备可一键激活）。</li><li><strong>激活后：</strong>不再需要录屏弹窗和无障碍授权，可在 Mac / Windows 上同时把多个手机 App 拉成独立窗口；「微信」与「微信 (分身)」会拆成两个独立图标直接打开。</li></ul>",
@@ -517,7 +516,7 @@
       "faq.q6": "怎么切换稳定版和测试版（Beta）更新通道？",
       "faq.a6": "在 Mac、Windows、Linux、安卓客户端，或从本站安装的 iPhone / iPad 版（.ipa）的「设置 → 更新通道」中选择「稳定版（推荐）」或「测试版（Beta）」。测试版会更早收到新功能，版本号旁显示橙色 <strong>BETA</strong> 标记；切回稳定版后，下一个正式版发布时会照常提示升级。本页下载的都是稳定版。App Store 版由 App Store 负责更新，不含此选项。",
       "faq.q7": "网页版需要什么浏览器？能不能跳过系统安全提示？",
-      "faq.a7": "网页版（<code>/web/</code>）是免安装的控制端，支持新版 Chrome、Edge、Safari 26+ 和 Firefox；Chrome / Edge 116+ 还支持置顶画中画和安装为 PWA。如果你只想控制别的电脑，又不想处理 macOS / Windows 的首次安全提示，直接用网页版即可。被控的那台电脑仍需安装 OpenUU。也可以下载 <code>Web-Client.zip</code> 部署到自己的服务器。",
+      "faq.a7": "网页版（<code>/web/</code>）是免安装的控制端，支持新版 Chrome、Edge、Safari 26+ 和 Firefox；Chrome / Edge 116+ 还支持置顶画中画和安装为 PWA。如果你只想控制别的电脑，又不想处理 Windows 的首次安全提示，直接用网页版即可。被控的那台电脑仍需安装 OpenUU。也可以下载 <code>Web-Client.zip</code> 部署到自己的服务器。",
 
       "oss.title": "开源不易，去 GitHub 点颗 Star 支持一下？",
       "oss.desc": "OpenUU 免费开源，没有广告，支持 Mac、Windows、Linux、iPhone / iPad、安卓与浏览器网页版。可以在 GitHub 查看源码、点 Star 关注更新，或在 Issues 反馈问题。",
@@ -1019,9 +1018,8 @@
       "dl.sub_rel": "GitHub Releases 全部版本 ›",
 
       "faq.h2": "常見問題",
-      "faq.q1": "Mac / Windows 第一次開啟跳出系統安全提醒怎麼辦？",
-      "faq.a1_intro": "這是因為 OpenUU 是個人免費開源作品（全部原始碼公開），暫時沒有每年付費購買蘋果或微軟的商業簽章憑證，屬於系統的正常首次提醒。<br /><strong>Windows 電腦：</strong>雙擊執行安裝版 <code>OpenUU-*-Setup.exe</code>（或解壓縮可攜版雙擊 <code>OpenUU.exe</code>），若跳出藍色 SmartScreen 視窗，點擊<strong>「其他資訊」→「仍要執行」</strong>即可（如需遠控以管理員權限執行的視窗，可在設定內一鍵以管理員身分重啟）。<br /><strong>Mac 電腦（方式一）：</strong>在彈窗點「完成」，然後開啟<strong>「系統設定 → 隱私權與安全性」</strong>，滑到最底部點<strong>「強制打開」</strong>。<br /><strong>Mac 電腦（方式二，最快）：</strong>把 OpenUU 拖進「應用程式」資料夾後，開啟「終端機」貼上底下這行指令按 Enter：",
-      "faq.copy_cmd": "複製指令",
+      "faq.q1": "Windows 第一次開啟跳出系統安全提醒怎麼辦？",
+      "faq.a1_intro": "這是因為 OpenUU 是個人免費開源作品（全部原始碼公開），Windows 版暫時沒有每年付費購買微軟的商業簽章憑證，屬於系統的正常首次提醒。<br /><strong>Windows 電腦：</strong>雙擊執行安裝版 <code>OpenUU-*-Setup.exe</code>（或解壓縮可攜版雙擊 <code>OpenUU.exe</code>），若跳出藍色 SmartScreen 視窗，點擊<strong>「其他資訊」→「仍要執行」</strong>即可（如需遠控以管理員權限執行的視窗，可在設定內一鍵以管理員身分重啟）。",
       "faq.copied": "已複製",
       "faq.q2": "Android 手機怎麼開啟被控？能不能把多個手機 App 和分身拉成獨立視窗？",
       "faq.a2": "Android 被控端有<strong>兩種模式</strong>，都不需要傳輸線或額外輔助工具：<ul class=\"faq-list\"><li><strong>基礎全螢幕模式（即開即用）：</strong>開啟「OpenUU 遠端觸控服務」後點「開啟被控」，在電腦上檢視並操控整台手機畫面。</li><li><strong>多視窗增強模式（推薦）：</strong>在首頁切換至「多視窗增強模式」，透過 Android 11+ 的「無線偵錯」在通知欄輸入一次 6 位配對碼即可啟用（重開機前有效；已 Root 裝置可一鍵啟用）。</li><li><strong>啟用後：</strong>不再需要錄影彈窗與無障礙授權，可在 Mac / Windows 上同時把多個手機 App 拉成獨立視窗；主程式與分身會拆成兩個獨立圖示直接開啟。</li></ul>",
@@ -1035,7 +1033,7 @@
       "faq.q6": "怎麼切換穩定版和測試版（Beta）更新通道？",
       "faq.a6": "在 Mac、Windows、Linux、Android 用戶端，或從本站安裝的 iPhone / iPad 版（.ipa）的「設定 → 更新通道」中選擇「穩定版（推薦）」或「測試版（Beta）」。測試版會更早收到新功能，版本號旁顯示橘色 <strong>BETA</strong> 標記；切回穩定版後，下一個正式版發布時會照常提示升級。本頁下載的都是穩定版。App Store 版由 App Store 負責更新，不含此選項。",
       "faq.q7": "網頁版需要什麼瀏覽器？能不能跳過系統安全提示？",
-      "faq.a7": "網頁版（<code>/web/</code>）是免安裝的控制端，支援新版 Chrome、Edge、Safari 26+ 和 Firefox；Chrome / Edge 116+ 還支援置頂子母畫面和安裝為 PWA。如果你只想控制別的電腦，又不想處理 macOS / Windows 的首次安全提示，直接用網頁版即可。被控的那台電腦仍需安裝 OpenUU。也可以下載 <code>Web-Client.zip</code> 部署到自己的伺服器。",
+      "faq.a7": "網頁版（<code>/web/</code>）是免安裝的控制端，支援新版 Chrome、Edge、Safari 26+ 和 Firefox；Chrome / Edge 116+ 還支援置頂子母畫面和安裝為 PWA。如果你只想控制別的電腦，又不想處理 Windows 的首次安全提示，直接用網頁版即可。被控的那台電腦仍需安裝 OpenUU。也可以下載 <code>Web-Client.zip</code> 部署到自己的伺服器。",
 
       "oss.title": "開源不易，去 GitHub 點顆 Star 支持一下？",
       "oss.desc": "OpenUU 免費開源，沒有廣告，支援 Mac、Windows、Linux、iPhone / iPad、Android 與瀏覽器網頁版。可以在 GitHub 查看原始碼、點 Star 關注更新，或在 Issues 回報問題。",
@@ -1537,9 +1535,8 @@ Requirements:
       "dl.sub_rel": "All GitHub Releases ›",
 
       "faq.h2": "FAQ",
-      "faq.q1": "Why does macOS or Windows show a security prompt on first launch?",
-      "faq.a1_intro": 'OpenUU is an independent free open-source project (all source code is public) without paid Apple/Microsoft code-signing certificates yet, so this first-run warning is expected.<br /><strong>Windows:</strong> Run <code>OpenUU-*-Setup.exe</code> (or extract and run <code>OpenUU.exe</code>). If Windows SmartScreen appears, click <strong>"More info" → "Run anyway"</strong>. (To control elevated admin windows, click "Restart as Admin" inside Settings.)<br /><strong>macOS (Option 1):</strong> Click "Done" on the prompt, then open <strong>System Settings → Privacy &amp; Security</strong> and click <strong>"Open Anyway"</strong> at the bottom.<br /><strong>macOS (Option 2, fastest):</strong> Drag OpenUU into Applications, open Terminal, and run:',
-      "faq.copy_cmd": "Copy Command",
+      "faq.q1": "Why does Windows show a security prompt on first launch?",
+      "faq.a1_intro": 'OpenUU is an independent free open-source project (all source code is public) and the Windows build doesn\'t have a paid Microsoft code-signing certificate yet, so this first-run warning is expected.<br /><strong>Windows:</strong> Run <code>OpenUU-*-Setup.exe</code> (or extract and run <code>OpenUU.exe</code>). If Windows SmartScreen appears, click <strong>"More info" → "Run anyway"</strong>. (To control elevated admin windows, click "Restart as Admin" inside Settings.)',
       "faq.copied": "Copied",
       "faq.q2": "How does Android Host work? Can I pull multiple phone apps as separate desktop windows?",
       "faq.a2": "Android Host has <strong>two modes</strong>, and neither needs a USB cable or helper app:<ul class=\"faq-list\"><li><strong>Basic Full-Screen (no setup):</strong> Enable the OpenUU Accessibility Service and tap Start Host to view and control the whole phone screen from your Mac or PC.</li><li><strong>Enhanced Multi-Window (recommended):</strong> Switch to Enhanced Multi-Window on the Host tab and pair once via Android 11+ Wireless Debugging by entering a 6-digit code in the notification shade (lasts until reboot; one tap on rooted devices).</li><li><strong>Once active:</strong> No screen-recording prompt or accessibility grant is needed, and you can open several Android apps as separate desktop windows at once. Dual-app clones get their own icons.</li></ul>",
@@ -1553,7 +1550,7 @@ Requirements:
       "faq.q6": "How do I switch between the Stable and Beta update channels?",
       "faq.a6": "In the Mac, Windows, Linux, or Android app, or the iPhone / iPad .ipa from this site, go to <strong>Settings → Update Channel</strong> and pick <strong>Stable (Recommended)</strong> or <strong>Beta (Experimental)</strong>. Beta builds get new features earlier and show an orange <strong>BETA</strong> badge next to the version. If you switch back to Stable, you will be offered the next stable release as usual. Downloads on this page are always Stable. The App Store edition is updated through the App Store and has no update channel setting.",
       "faq.q7": "Which browsers does the web client support? Can it help me skip OS security prompts?",
-      "faq.a7": "The web client (<code>/web/</code>) is a zero-install controller for current Chrome, Edge, Safari 26+, and Firefox. Chrome / Edge 116+ also support always-on-top Picture-in-Picture and PWA install. If you only need to control another computer and would rather not deal with first-run macOS / Windows security prompts, use the web client. The computer you control still needs OpenUU installed. You can also download <code>Web-Client.zip</code> and host it on your own server.",
+      "faq.a7": "The web client (<code>/web/</code>) is a zero-install controller for current Chrome, Edge, Safari 26+, and Firefox. Chrome / Edge 116+ also support always-on-top Picture-in-Picture and PWA install. If you only need to control another computer and would rather not deal with first-run Windows security prompts, use the web client. The computer you control still needs OpenUU installed. You can also download <code>Web-Client.zip</code> and host it on your own server.",
 
       "oss.title": "Enjoying OpenUU? Give us a Star on GitHub!",
       "oss.desc": "OpenUU is free, open source, and ad-free, with apps for Mac, Windows, Linux, iPhone / iPad, Android, and the browser. Star the repo to follow updates or report problems in Issues.",
@@ -1600,7 +1597,7 @@ Requirements:
     }
   };
 
-  const I18N_ASSET_VER = "20261217-3";
+  const I18N_ASSET_VER = "20261221-1";
   let currentLang = detectInitialLang();
   const pendingLoads = {};
 

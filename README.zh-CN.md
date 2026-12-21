@@ -151,7 +151,7 @@ OpenUU 最多尝试三个物理网卡 IPv4 地址，校验 STUN 回包后，用�
 | **iOS / iPadOS** | 控制端 | `OpenUU-*-iOS-unsigned.ipa` | iOS 17.0+；未签名 IPA，需自签安装 |
 | **Web 浏览器** | 控制端 | [openuu.1kb.ren/web](https://openuu.1kb.ren/web/)<br />`OpenUU-*-Web-Client.zip`（自托管包） | Chrome / Edge / Safari 26+ / Firefox；画中画与 PWA 需 Chrome / Edge 116+。被控设备需安装 OpenUU。 |
 
-> **首次打开时的系统安全提示。** OpenUU 目前没有付费的 Apple Developer 或 Microsoft EV 代码签名证书，首次打开时系统可能弹出警告。全部源码都在本仓库，你可以[自行构建](#从源码构建)；如果只是当控制端用，也可以直接用[网页版](https://openuu.1kb.ren/web/)，完全不用下载安装包。
+> **Windows 首次打开时的系统安全提示。** Windows 版目前没有付费的 Microsoft EV 代码签名证书，首次打开时 SmartScreen 可能弹出警告。全部源码都在本仓库，你可以[自行构建](#从源码构建)；如果只是当控制端用，也可以直接用[网页版](https://openuu.1kb.ren/web/)，完全不用下载安装包。
 
 <details>
 <summary><b>Windows：SmartScreen 提示「Windows 已保护你的电脑」</b></summary>
@@ -163,17 +163,11 @@ OpenUU 最多尝试三个物理网卡 IPv4 地址，校验 STUN 回包后，用�
 </details>
 
 <details>
-<summary><b>macOS：「已损坏，无法打开」或「无法验证开发者」</b></summary>
+<summary><b>macOS：安装与被控权限</b></summary>
 
 <br />
 
-打开 `.dmg`，把 **OpenUU.app** 拖入 `应用程序`，然后在终端清除隔离标记：
-
-```bash
-xattr -cr /Applications/OpenUU.app
-```
-
-也可以打开 **系统设置 → 隐私与安全性**，点击 **「仍要打开」**。首次开启被控模式时，请授予**屏幕录制**与**辅助功能**权限；如需无人值守，可在**设置**中启用**开机自动启动**与**启动后自动开启被控远程**。
+打开 `.dmg`，把 **OpenUU.app** 拖入 `应用程序`。首次开启被控模式时，请授予**屏幕录制**与**辅助功能**权限；如需无人值守，可在**设置**中启用**开机自动启动**与**启动后自动开启被控远程**。
 
 </details>
 

@@ -151,7 +151,7 @@ Prebuilt packages are on [**GitHub Releases**](https://github.com/onekb/OpenUU/r
 | **iOS / iPadOS** | Client | `OpenUU-*-iOS-unsigned.ipa` | iOS 17.0+; unsigned IPA for sideloading |
 | **Web Browser** | Client | [openuu.1kb.ren/web](https://openuu.1kb.ren/web/)<br />`OpenUU-*-Web-Client.zip` (self-host) | Chrome / Edge / Safari 26+ / Firefox; Chrome / Edge 116+ for PiP and PWA. The host must run OpenUU. |
 
-> **First-launch security prompts.** OpenUU isn't signed with a paid Apple Developer or Microsoft EV certificate yet, so your OS may warn you the first time you open it. The source is all here: you can [build it yourself](#build-from-source), or use the [Web Client](https://openuu.1kb.ren/web/) as a controller without downloading a binary at all.
+> **First-launch security prompts on Windows.** The Windows build isn't signed with a paid Microsoft EV certificate yet, so SmartScreen may warn you the first time you open it. The source is all here: you can [build it yourself](#build-from-source), or use the [Web Client](https://openuu.1kb.ren/web/) as a controller without downloading a binary at all.
 
 <details>
 <summary><b>Windows: SmartScreen ("Windows protected your PC")</b></summary>
@@ -163,17 +163,11 @@ Run `OpenUU-*-Windows-x64-Setup.exe`, or extract the `.zip` and launch `OpenUU.e
 </details>
 
 <details>
-<summary><b>macOS: "App is damaged" or "unidentified developer"</b></summary>
+<summary><b>macOS: install and Host Mode permissions</b></summary>
 
 <br />
 
-Open the `.dmg`, drag **OpenUU.app** into `Applications`, then clear the quarantine flag:
-
-```bash
-xattr -cr /Applications/OpenUU.app
-```
-
-Or open **System Settings → Privacy & Security** and click **Open Anyway**. The first time you enable Host Mode, grant **Screen Recording** and **Accessibility**. You can also enable **Launch at Login** and **Auto-Start Host Mode on Launch** in **Settings** for unattended remote access.
+Open the `.dmg` and drag **OpenUU.app** into `Applications`. The first time you enable Host Mode, grant **Screen Recording** and **Accessibility**. You can also enable **Launch at Login** and **Auto-Start Host Mode on Launch** in **Settings** for unattended remote access.
 
 </details>
 
