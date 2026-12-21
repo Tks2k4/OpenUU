@@ -46,6 +46,7 @@ fn live_x11_quic_single_window_and_fullscreen_e2e() {
         "654321",
         Some(&client_dir),
         0,
+        false,
     )
     .expect("client connect start");
 

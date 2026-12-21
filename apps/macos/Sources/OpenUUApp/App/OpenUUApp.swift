@@ -140,7 +140,14 @@ final class AppState: ObservableObject {
             }
         }
     }
+    struct PendingPasswordPrompt: Identifiable {
+        let id = UUID()
+        let device: ManagedRemoteDevice
+        let autoOpenDesktop: Bool
+    }
+
     @Published var rememberQuickConnectDevice: Bool = false
+    @Published var pendingPasswordPrompt: PendingPasswordPrompt? = nil
     @Published var isHostPasswordRevealed: Bool = false
     @Published var isQuickPasswordRevealed: Bool = false
     @Published var silentClickMode: Bool = UserDefaults.standard.object(forKey: PrefKey.silentClick) as? Bool ?? true {
@@ -1080,32 +1087,74 @@ final class AppState: ObservableObject {
 
     /// Connect to a saved device from the Device Book WITHOUT disconnecting any other active remote Macs!
     func connectDevice(_ device: ManagedRemoteDevice, autoOpenDesktop: Bool = false) {
+        let savedPW = device.savedPassword.trimmingCharacters(in: .whitespacesAndNewlines)
+        if savedPW.isEmpty {
+            pendingPasswordPrompt = PendingPasswordPrompt(device: device, autoOpenDesktop: autoOpenDesktop)
+            return
+        }
+        performConnectDevice(
+            device,
+            password: savedPW,
+            autoOpenDesktop: autoOpenDesktop,
+            savePassword: true
+        )
+    }
+
+    func submitPasswordPrompt(password: String, savePassword: Bool) {
+        guard let prompt = pendingPasswordPrompt else { return }
+        pendingPasswordPrompt = nil
+        performConnectDevice(
+            prompt.device,
+            password: password,
+            autoOpenDesktop: prompt.autoOpenDesktop,
+            savePassword: savePassword
+        )
+    }
+
+    func cancelPasswordPrompt() {
+        pendingPasswordPrompt = nil
+    }
+
+    private func performConnectDevice(
+        _ device: ManagedRemoteDevice,
+        password: String,
+        autoOpenDesktop: Bool,
+        savePassword: Bool
+    ) {
         let cleanTarget = DeviceCodeFormatter.sanitizeForUse(device.target)
-        let sess = ensureSession(for: device)
-        sess.alias = device.alias
-        sess.target = cleanTarget
-        sess.port = device.port
-        sess.bridge.setWanConfig(currentWanConfigModel())
-        selectedSessionID = sess.id
-        let typedQuickPW = quickConnectPassword.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sameAsQuickTarget = deviceBook.findMatchingDevice(forTarget: quickConnectTarget)?.id == device.id
-        let password: String
-        if sameAsQuickTarget && !typedQuickPW.isEmpty && typedQuickPW != device.savedPassword {
-            password = typedQuickPW
-            _ = deviceBook.addOrUpdateDevice(
-                id: device.id,
+        let cleanPW = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isTempDevice = device.id.hasPrefix("ephemeral:")
+        let targetDevice: ManagedRemoteDevice
+        let shouldPersistPassword = savePassword && !cleanPW.isEmpty
+
+        if shouldPersistPassword {
+            targetDevice = deviceBook.addOrUpdateDevice(
+                id: isTempDevice ? nil : device.id,
                 alias: device.alias,
                 target: cleanTarget,
                 port: device.port,
-                savedPassword: password,
+                savedPassword: cleanPW,
                 groupTag: device.groupTag,
                 isFavorite: device.isFavorite,
                 notes: device.notes
             )
         } else {
-            password = device.savedPassword.isEmpty ? (sameAsQuickTarget ? typedQuickPW : "") : device.savedPassword
+            targetDevice = device
         }
-        sess.connect(password: password, autoOpenDesktop: autoOpenDesktop, noTrust: password.isEmpty)
+
+        let sess = ensureSession(for: targetDevice)
+        sess.alias = targetDevice.alias
+        sess.target = cleanTarget
+        sess.port = targetDevice.port
+        sess.bridge.setWanConfig(currentWanConfigModel())
+        selectedSessionID = sess.id
+        sess.connect(
+            password: cleanPW,
+            autoOpenDesktop: autoOpenDesktop,
+            noTrust: !shouldPersistPassword,
+            ephemeral: isTempDevice && !shouldPersistPassword,
+            persistPassword: shouldPersistPassword
+        )
     }
 
     func chooseTailscalePeer(_ peer: TailPeer) {
@@ -1163,7 +1212,13 @@ final class AppState: ObservableObject {
         sess.port = port
         sess.bridge.setWanConfig(currentWanConfigModel())
         selectedSessionID = sess.id
-        sess.connect(password: password, autoOpenDesktop: autoOpenDesktop, noTrust: noTrust)
+        sess.connect(
+            password: password,
+            autoOpenDesktop: autoOpenDesktop,
+            noTrust: noTrust,
+            ephemeral: !rememberQuickConnectDevice && matched == nil,
+            persistPassword: rememberQuickConnectDevice && !password.isEmpty
+        )
     }
 
     /// Connect directly to a LAN-discovered peer in 1 click.
@@ -1182,15 +1237,24 @@ final class AppState: ObservableObject {
         let matched = deviceBook.devices.first {
             $0.remoteDeviceID == peer.device_id || $0.target == target || $0.target == peer.preferredIP
         }
-        let pw = matched?.savedPassword.isEmpty == false ? matched!.savedPassword : quickConnectPassword
-        let dev = deviceBook.addOrUpdateDevice(
-            id: matched?.id,
-            alias: matched?.alias ?? peer.device_name,
+        if let matched {
+            connectDevice(matched, autoOpenDesktop: autoOpenDesktop)
+            return
+        }
+        let ephemeralDev = ManagedRemoteDevice(
+            id: "ephemeral:\(target)",
+            alias: peer.device_name,
             target: target,
             port: peer.port,
-            savedPassword: pw
+            savedPassword: "",
+            groupTag: "常用",
+            isFavorite: false,
+            remoteDeviceID: peer.device_id,
+            deviceCode: codeDigits.count == 9 ? codeDigits : "",
+            notes: "",
+            lastConnectedMs: 0
         )
-        connectDevice(dev, autoOpenDesktop: autoOpenDesktop)
+        connectDevice(ephemeralDev, autoOpenDesktop: autoOpenDesktop)
     }
 
     func disconnectSession(id: String) {
@@ -1276,7 +1340,7 @@ final class AppState: ObservableObject {
                     remoteDeviceID: remoteDevID,
                     target: connectedSess.target,
                     port: connectedSess.port,
-                    passwordUsed: self.quickConnectPassword
+                    passwordUsed: connectedSess.persistPasswordOnConnect ? connectedSess.lastConnectPassword : ""
                 )
                 connectedSess.alias = saved.alias
             } else if !remoteName.isEmpty {

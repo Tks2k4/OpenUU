@@ -361,20 +361,31 @@ impl MainWindow {
         form_row.append(&remote_pin_entry);
         form_row.append(&connect_btn);
 
+        let remember_chk = gtk4::CheckButton::with_label(tr(
+            "记住此设备（保存并允许下次免密重连）",
+            "Remember this device (save & allow passwordless reconnect)",
+        ));
+        remember_chk.set_active(false);
+
         {
             let m = self.clone();
             let te = target_entry.clone();
             let pe = remote_pin_entry.clone();
+            let rc = remember_chk.clone();
             connect_btn.connect_clicked(move |_| {
                 let target = te.text().trim().to_string();
                 let pin = pe.text().trim().to_string();
+                let remember = rc.is_active();
                 if !target.is_empty() {
-                    m.launch_client_session(&target, &pin, "");
+                    let persist_pin = remember && !pin.is_empty();
+                    let no_trust = !persist_pin;
+                    m.launch_client_session(&target, &pin, "", remember, persist_pin, no_trust);
                 }
             });
         }
 
         conn_box.append(&form_row);
+        conn_box.append(&remember_chk);
         conn_frame.set_child(Some(&conn_box));
 
         // 3. LAN Auto-Discovery Section
@@ -946,15 +957,26 @@ impl MainWindow {
         scroller
     }
 
-    fn launch_client_session(self: &Rc<Self>, target: &str, pin: &str, alias: &str) {
+    fn launch_client_session(
+        self: &Rc<Self>,
+        target: &str,
+        pin: &str,
+        alias: &str,
+        persist_device: bool,
+        persist_pin: bool,
+        no_trust: bool,
+    ) {
         let cfg_dir = app_config_dir();
         let port = self.prefs.borrow().host_port;
         let q_mode = self.prefs.borrow().quality_mode;
 
-        match RemotePeerSession::connect(target, port, pin, Some(&cfg_dir), q_mode) {
+        match RemotePeerSession::connect(target, port, pin, Some(&cfg_dir), q_mode, no_trust) {
             Ok(session) => {
-                self.device_book.upsert(target, alias, pin, "", "");
-                self.refresh_device_book(None);
+                if persist_device {
+                    let saved_pin = if persist_pin { pin } else { "" };
+                    self.device_book.upsert(target, alias, saved_pin, "", "");
+                    self.refresh_device_book(None);
+                }
                 let win_ctrl = SessionWindowController::present(
                     &self.app,
                     session,
@@ -967,6 +989,109 @@ impl MainWindow {
                 self.host_status_label.set_text(&err);
             }
         }
+    }
+
+    fn prompt_device_password(self: &Rc<Self>, target: String, alias: String) {
+        let dialog = gtk4::Window::builder()
+            .title(tr("输入访问密码", "Enter Access Password"))
+            .transient_for(&self.window)
+            .modal(true)
+            .resizable(false)
+            .default_width(400)
+            .build();
+
+        let root = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+        root.set_margin_top(18);
+        root.set_margin_bottom(18);
+        root.set_margin_start(20);
+        root.set_margin_end(20);
+
+        let display_alias = display_device_label(&alias, &target);
+        let display_target = format_target_for_display(&target);
+
+        let title_lbl = gtk4::Label::new(Some(&display_alias));
+        title_lbl.set_xalign(0.0);
+        title_lbl.add_css_class("heading");
+        configure_ellipsized_label(&title_lbl, gtk4::pango::EllipsizeMode::Middle, 44);
+
+        let target_lbl = gtk4::Label::new(Some(&display_target));
+        target_lbl.set_xalign(0.0);
+        target_lbl.add_css_class("dim-label");
+        configure_ellipsized_label(&target_lbl, gtk4::pango::EllipsizeMode::Middle, 44);
+
+        let desc_lbl = gtk4::Label::new(Some(tr(
+            "该节点未保存访问密码，请输入本次连接的访问密码：",
+            "No password is saved for this device. Enter the access password for this connection:",
+        )));
+        desc_lbl.set_xalign(0.0);
+        desc_lbl.set_wrap(true);
+
+        let pin_entry = gtk4::PasswordEntry::new();
+        pin_entry.set_show_peek_icon(true);
+        pin_entry.set_placeholder_text(Some(tr("请输入对方访问密码", "Enter remote access password")));
+
+        let save_chk = gtk4::CheckButton::with_label(tr(
+            "保存密码并允许下次免密重连",
+            "Save password & allow passwordless reconnect",
+        ));
+        save_chk.set_active(false);
+
+        let btn_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        btn_row.set_halign(gtk4::Align::End);
+        btn_row.set_margin_top(6);
+
+        let cancel_btn = gtk4::Button::with_label(tr("取消", "Cancel"));
+        let connect_btn = gtk4::Button::with_label(tr("连接", "Connect"));
+        connect_btn.add_css_class("suggested-action");
+
+        btn_row.append(&cancel_btn);
+        btn_row.append(&connect_btn);
+
+        {
+            let dlg = dialog.clone();
+            cancel_btn.connect_clicked(move |_| {
+                dlg.close();
+            });
+        }
+
+        let submit: Rc<dyn Fn()> = {
+            let m = self.clone();
+            let dlg = dialog.clone();
+            let pe = pin_entry.clone();
+            let sc = save_chk.clone();
+            let t = target.clone();
+            let a = alias.clone();
+            Rc::new(move || {
+                let pin = pe.text().trim().to_string();
+                let save_pin = sc.is_active() && !pin.is_empty();
+                dlg.close();
+                m.launch_client_session(&t, &pin, &a, true, save_pin, !save_pin);
+            })
+        };
+
+        {
+            let s = submit.clone();
+            connect_btn.connect_clicked(move |_| {
+                s();
+            });
+        }
+        {
+            let s = submit.clone();
+            pin_entry.connect_activate(move |_| {
+                s();
+            });
+        }
+
+        root.append(&title_lbl);
+        root.append(&target_lbl);
+        root.append(&desc_lbl);
+        root.append(&pin_entry);
+        root.append(&save_chk);
+        root.append(&btn_row);
+
+        dialog.set_child(Some(&root));
+        dialog.present();
+        pin_entry.grab_focus();
     }
 
     fn refresh_identity_and_status(&self) {
@@ -1054,7 +1179,7 @@ impl MainWindow {
             let pe = pin_entry.clone();
             btn.connect_clicked(move |_| {
                 let p = pe.text().trim().to_string();
-                m.launch_client_session(&target, &p, &alias);
+                m.launch_client_session(&target, &p, &alias, false, false, true);
             });
 
             row.append(&info);
@@ -1119,7 +1244,11 @@ impl MainWindow {
                 let p = dev.pin.clone();
                 let a = dev.alias.clone();
                 conn_btn.connect_clicked(move |_| {
-                    m.launch_client_session(&t, &p, &a);
+                    if p.trim().is_empty() {
+                        m.prompt_device_password(t.clone(), a.clone());
+                    } else {
+                        m.launch_client_session(&t, &p, &a, true, true, false);
+                    }
                 });
             }
             {

@@ -173,6 +173,8 @@ public partial class MainWindow : Window
         _state.PropertyChanged += (_, _) => Dispatcher.BeginInvoke(SyncAllFromState);
         _state.StateMutated += () => Dispatcher.BeginInvoke(SyncAllFromState);
         _state.DeviceBook.DevicesChanged += () => Dispatcher.BeginInvoke(SyncAllFromState);
+        _state.PasswordPromptRequested += (dev, autoDesk) =>
+            Dispatcher.BeginInvoke(() => OpenDevicePasswordPromptDialog(dev, autoDesk));
         _state.LogEntries.CollectionChanged += OnLogEntriesChanged;
     }
 
@@ -2169,6 +2171,19 @@ public partial class MainWindow : Window
                 notes: dlg.ResultNotes
             );
             _state.ProbeAllSavedDevicesNow();
+        }
+    }
+
+    private void OpenDevicePasswordPromptDialog(ManagedRemoteDevice dev, bool autoOpenDesktop)
+    {
+        var dlg = new DevicePasswordPromptDialog(dev) { Owner = this };
+        if (dlg.ShowDialog() == true)
+        {
+            _state.ConnectDeviceWithPassword(
+                dev,
+                dlg.ResultPassword,
+                autoOpenDesktop: autoOpenDesktop,
+                savePassword: dlg.ResultSavePassword);
         }
     }
 

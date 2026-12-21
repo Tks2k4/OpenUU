@@ -741,12 +741,22 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
     }
 
     public bool IsEphemeral { get; set; }
+    public bool PersistPasswordOnConnect { get; private set; }
+    public string LastConnectPassword { get; private set; } = "";
 
-    public void Connect(string password, bool autoOpenDesktop = false, bool noTrust = false)
+    public void Connect(
+        string password,
+        bool autoOpenDesktop = false,
+        bool noTrust = false,
+        bool? ephemeral = null,
+        bool? persistPassword = null)
     {
-        IsEphemeral = noTrust;
+        string trimmedPassword = (password ?? "").Trim();
+        IsEphemeral = ephemeral ?? noTrust;
+        PersistPasswordOnConnect = persistPassword ?? (!noTrust && !string.IsNullOrEmpty(trimmedPassword));
+        LastConnectPassword = trimmedPassword;
         AutoOpenFullDesktopOnConnect = autoOpenDesktop;
-        _lastConnectUsedEmptyPassword = string.IsNullOrWhiteSpace(password);
+        _lastConnectUsedEmptyPassword = string.IsNullOrEmpty(trimmedPassword);
         ConnectingStartedAtUtc = DateTime.UtcNow;
         Phase = RemoteSessionPhase.Connecting;
         ErrorMessage = "";
@@ -754,7 +764,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
         LinkBadge = L10n.T("sess.handshaking");
         OnStateMutated?.Invoke();
         Bridge.SetClientNoTrust(noTrust);
-        Bridge.ConnectSmart(Target, Port, password);
+        Bridge.ConnectSmart(Target, Port, password ?? "");
     }
 
     public void Disconnect()

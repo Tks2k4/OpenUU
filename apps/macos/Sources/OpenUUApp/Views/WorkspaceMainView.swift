@@ -153,6 +153,17 @@ private struct WorkspaceBodyView: View {
         .sheet(isPresented: $state.communityFeed.showingAnnouncementsSheet) {
             AnnouncementsSheet(manager: state.communityFeed)
         }
+        .sheet(item: $state.pendingPasswordPrompt) { prompt in
+            DevicePasswordPromptSheet(
+                device: prompt.device,
+                onCancel: {
+                    state.cancelPasswordPrompt()
+                },
+                onSubmit: { password, savePassword in
+                    state.submitPasswordPrompt(password: password, savePassword: savePassword)
+                }
+            )
+        }
     }
 
     // MARK: - Left Sidebar Navigation Rail (ToDesk / UU远程 Style)
@@ -2402,6 +2413,91 @@ struct SmartTargetTextField: NSViewRepresentable {
                 return triggerSubmitIfNeeded()
             }
             return false
+        }
+    }
+}
+
+private struct DevicePasswordPromptSheet: View {
+    let device: ManagedRemoteDevice
+    let onCancel: () -> Void
+    let onSubmit: (_ password: String, _ savePassword: Bool) -> Void
+
+    @State private var password: String = ""
+    @State private var savePassword: Bool = false
+    @State private var isRevealed: Bool = false
+    @FocusState private var isPasswordFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("client.pw_prompt_title"))
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(DeviceCodeFormatter.formatInput(device.target))
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+
+            Text(L10n.f("client.pw_prompt_desc", device.alias))
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 6) {
+                Group {
+                    if isRevealed {
+                        TextField(L10n.t("client.pw_prompt_placeholder"), text: $password)
+                    } else {
+                        SecureField(L10n.t("client.pw_prompt_placeholder"), text: $password)
+                    }
+                }
+                .textFieldStyle(.roundedBorder)
+                .focused($isPasswordFocused)
+                .onSubmit {
+                    onSubmit(password, savePassword)
+                }
+
+                Button {
+                    isRevealed.toggle()
+                } label: {
+                    Image(systemName: isRevealed ? "eye.slash" : "eye")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+            }
+
+            Toggle(L10n.t("client.pw_prompt_save"), isOn: $savePassword)
+                .toggleStyle(.checkbox)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+
+            HStack {
+                Spacer()
+                Button(L10n.t("client.pw_prompt_cancel")) {
+                    onCancel()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button(L10n.t("client.pw_prompt_connect")) {
+                    onSubmit(password, savePassword)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 4)
+        }
+        .padding(20)
+        .frame(width: 400)
+        .onAppear {
+            DispatchQueue.main.async {
+                isPasswordFocused = true
+            }
         }
     }
 }

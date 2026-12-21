@@ -684,11 +684,22 @@ final class RemotePeerSession: ObservableObject, Identifiable {
     // MARK: - Session Connection & App Launch API
 
     var isEphemeral: Bool = false
+    var persistPasswordOnConnect: Bool = false
+    var lastConnectPassword: String = ""
 
-    func connect(password: String, autoOpenDesktop: Bool = false, noTrust: Bool = false) {
-        isEphemeral = noTrust
+    func connect(
+        password: String,
+        autoOpenDesktop: Bool = false,
+        noTrust: Bool = false,
+        ephemeral: Bool? = nil,
+        persistPassword: Bool? = nil
+    ) {
+        let trimmedPassword = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        isEphemeral = ephemeral ?? noTrust
+        persistPasswordOnConnect = persistPassword ?? (!noTrust && !trimmedPassword.isEmpty)
+        lastConnectPassword = trimmedPassword
         autoOpenFullDesktopOnConnect = autoOpenDesktop
-        lastConnectUsedEmptyPassword = password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        lastConnectUsedEmptyPassword = trimmedPassword.isEmpty
         connectingStartedAt = Date()
         phase = .connecting
         link = nil

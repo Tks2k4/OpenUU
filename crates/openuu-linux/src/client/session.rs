@@ -87,8 +87,10 @@ impl RemotePeerSession {
         pin: &str,
         config_dir: Option<&Path>,
         initial_quality_mode: u32,
+        no_trust: bool,
     ) -> Result<Arc<Self>, String> {
         let bridge = CoreBridge::new(None, config_dir)?;
+        bridge.set_client_no_trust(no_trust);
         let (ui_tx, ui_rx) = async_channel::bounded::<SessionUiEvent>(256);
         let audio_player = Arc::new(AudioStreamPlayer::new());
 

@@ -1297,42 +1297,60 @@ public sealed class AppState : ObservableBase, IDisposable
         }
     }
 
-    public RemotePeerSession ConnectDevice(ManagedRemoteDevice device, bool autoOpenDesktop = false)
+    public event Action<ManagedRemoteDevice, bool>? PasswordPromptRequested;
+
+    public RemotePeerSession? ConnectDevice(ManagedRemoteDevice device, bool autoOpenDesktop = false)
+    {
+        string savedPw = (device.SavedPassword ?? "").Trim();
+        if (string.IsNullOrEmpty(savedPw))
+        {
+            if (PasswordPromptRequested != null)
+            {
+                PasswordPromptRequested.Invoke(device, autoOpenDesktop);
+                return null;
+            }
+            return ConnectDeviceWithPassword(device, "", autoOpenDesktop, savePassword: false);
+        }
+        return ConnectDeviceWithPassword(device, savedPw, autoOpenDesktop, savePassword: true);
+    }
+
+    public RemotePeerSession ConnectDeviceWithPassword(
+        ManagedRemoteDevice device,
+        string password,
+        bool autoOpenDesktop = false,
+        bool savePassword = false)
     {
         string cleanTarget = DeviceCodeFormatter.SanitizeForUse(device.Target);
-        var sess = EnsureSession(device);
-        sess.Alias = device.Alias;
-        sess.Target = cleanTarget;
-        sess.Port = device.Port;
-        sess.Bridge.SetWanConfig(CurrentWanConfigModel());
-        SelectedSessionId = sess.Id;
+        string cleanPw = (password ?? "").Trim();
+        bool isTempDevice = device.Id.StartsWith("ephemeral:", StringComparison.Ordinal);
+        bool shouldPersistPassword = savePassword && !string.IsNullOrEmpty(cleanPw);
 
-        string typedPw = QuickConnectPassword.Trim();
-        bool sameTarget = DeviceBook.FindMatchingDevice(QuickConnectTarget)?.Id == device.Id;
-        string password;
-        if (sameTarget && !string.IsNullOrEmpty(typedPw) && typedPw != device.SavedPassword)
-        {
-            password = typedPw;
-            DeviceBook.AddOrUpdateDevice(
-                id: device.Id,
+        ManagedRemoteDevice targetDevice = shouldPersistPassword
+            ? DeviceBook.AddOrUpdateDevice(
+                id: isTempDevice ? null : device.Id,
                 alias: device.Alias,
                 target: cleanTarget,
                 port: device.Port,
-                savedPassword: password,
+                savedPassword: cleanPw,
                 groupTag: device.GroupTag,
                 isFavorite: device.IsFavorite,
                 notes: device.Notes
-            );
-        }
-        else
-        {
-            password = string.IsNullOrEmpty(device.SavedPassword)
-                ? (sameTarget ? typedPw : "")
-                : device.SavedPassword;
-        }
+            )
+            : device;
 
-        bool noTrust = string.IsNullOrEmpty(password);
-        sess.Connect(password, autoOpenDesktop, noTrust);
+        var sess = EnsureSession(targetDevice);
+        sess.Alias = targetDevice.Alias;
+        sess.Target = cleanTarget;
+        sess.Port = targetDevice.Port;
+        sess.Bridge.SetWanConfig(CurrentWanConfigModel());
+        SelectedSessionId = sess.Id;
+
+        sess.Connect(
+            cleanPw,
+            autoOpenDesktop,
+            noTrust: !shouldPersistPassword,
+            ephemeral: isTempDevice && !shouldPersistPassword,
+            persistPassword: shouldPersistPassword);
         RefreshConnectedSessionsList();
         return sess;
     }
@@ -1385,7 +1403,12 @@ public sealed class AppState : ObservableBase, IDisposable
         sess.Port = port;
         sess.Bridge.SetWanConfig(CurrentWanConfigModel());
         SelectedSessionId = sess.Id;
-        sess.Connect(password, autoOpenDesktop, noTrust);
+        sess.Connect(
+            password,
+            autoOpenDesktop,
+            noTrust,
+            ephemeral: !RememberQuickConnectDevice && matched == null,
+            persistPassword: RememberQuickConnectDevice && !string.IsNullOrEmpty(password));
         RefreshConnectedSessionsList();
         return sess;
     }
@@ -1401,18 +1424,23 @@ public sealed class AppState : ObservableBase, IDisposable
         QuickConnectTarget = target;
         var matched = DeviceBook.Devices.FirstOrDefault(d =>
             d.RemoteDeviceId == peer.DeviceId || d.Target == target || d.Target == peer.PreferredIp);
-        string pw = matched != null && !string.IsNullOrEmpty(matched.SavedPassword)
-            ? matched.SavedPassword
-            : QuickConnectPassword;
+        if (matched != null)
+        {
+            ConnectDevice(matched, autoOpenDesktop);
+            return;
+        }
 
-        var dev = DeviceBook.AddOrUpdateDevice(
-            id: matched?.Id,
-            alias: matched?.Alias ?? peer.DeviceName,
-            target: target,
-            port: peer.Port,
-            savedPassword: pw
-        );
-        ConnectDevice(dev, autoOpenDesktop);
+        var ephemeralDev = new ManagedRemoteDevice
+        {
+            Id = $"ephemeral:{target}",
+            Alias = peer.DeviceName,
+            Target = target,
+            Port = peer.Port,
+            SavedPassword = "",
+            RemoteDeviceId = peer.DeviceId,
+            DeviceCode = digitsCode.Length == 9 ? digitsCode : ""
+        };
+        ConnectDevice(ephemeralDev, autoOpenDesktop);
     }
 
     public void DisconnectSession(string id)
@@ -1515,7 +1543,7 @@ public sealed class AppState : ObservableBase, IDisposable
                     remoteDevId,
                     connectedSess.Target,
                     connectedSess.Port,
-                    QuickConnectPassword
+                    connectedSess.PersistPasswordOnConnect ? connectedSess.LastConnectPassword : ""
                 );
                 connectedSess.Alias = saved.Alias;
             }
