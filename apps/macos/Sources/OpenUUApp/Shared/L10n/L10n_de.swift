@@ -165,6 +165,8 @@ let l10nStrings_de: [String: String] = [
     "perm_sheet.open_settings": "Einstellungen öffnen",
     "perm_sheet.tip": "Tipp: Starte OpenUU neu, falls macOS dich nach erstmaliger Freigabe von „Bildschirmaufnahme“ dazu auffordert.",
     "perm_sheet.relaunch": "App neu starten",
+    "perm_sheet.reset_reauth": "Neu autorisieren",
+    "perm_sheet.reset_done": "Alte Berechtigungen zurückgesetzt. Bitte in den Systemeinstellungen erneut aktivieren und OpenUU neu starten.",
     "perm_sheet.open_pending": "Fehlende Einstellung öffnen",
     "perm_sheet.start_now": "Bereits aktiviert — Host starten",
     "perm_sheet.recheck": "Erneut prüfen",

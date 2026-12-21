@@ -165,6 +165,8 @@ let l10nStrings_ja: [String: String] = [
     "perm_sheet.open_settings": "システム設定を開く",
     "perm_sheet.tip": "ヒント：初めて「画面収録」をオンにした際、macOS から再起動を求められた場合は OpenUU を再起動すると即座に反映されます。",
     "perm_sheet.relaunch": "アプリを再起動",
+    "perm_sheet.reset_reauth": "再認証",
+    "perm_sheet.reset_done": "以前の権限履歴をクリアしました。システム設定で再度許可してから OpenUU を再起動してください。",
     "perm_sheet.open_pending": "未許可の設定を開く",
     "perm_sheet.start_now": "許可済み — ホストを開始",
     "perm_sheet.recheck": "権限を再確認",

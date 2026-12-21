@@ -2117,6 +2117,7 @@ private struct HostAntiFraudWarningSheet: View {
 private struct HostPermissionGuideSheet: View {
     @ObservedObject var state: AppState
     @State private var isChecking = false
+    @State private var isResetting = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -2197,6 +2198,23 @@ private struct HostPermissionGuideSheet: View {
                     state.dismissPermissionGuide()
                 }
 
+                Button {
+                    isResetting = true
+                    Task { @MainActor in
+                        await state.resetPermissionsAndReauthorize()
+                        isResetting = false
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if isResetting {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(L10n.t("perm_sheet.reset_reauth"))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(isResetting || isChecking)
+
                 if !state.hasEffectiveScreenRecordingPermission && !state.permissionCheckFeedback.isEmpty {
                     Button(L10n.t("perm_sheet.relaunch")) {
                         state.relaunchApplication()
@@ -2231,7 +2249,7 @@ private struct HostPermissionGuideSheet: View {
             }
         }
         .padding(22)
-        .frame(width: 500)
+        .frame(width: 540)
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))

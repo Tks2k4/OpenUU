@@ -169,10 +169,14 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
     private uint EffectiveNegotiatedLongEdge()
     {
         if (QualityMode == StreamQualityModes.Locked)
-            return (uint)StreamQualityModes.LockedLongEdge;
-        // Mode 1 (Original / High) explicitly requests unthrottled source resolution (0 = Host native/tier max).
-        if (QualityMode == 1)
-            return 0u;
+        {
+            return _displayLongEdge > 0
+                ? (uint)Math.Min(StreamQualityModes.LockedLongEdge, _displayLongEdge)
+                : (uint)StreamQualityModes.LockedLongEdge;
+        }
+        // Cap Original (mode 1) and adaptive modes to the proxy window's physical pixel long edge so
+        // 1080p/1x Windows monitors receive 1:1 physical pixels from macOS Retina hosts instead of
+        // double-downscaled frames blurred by WPF resampling.
         return _displayLongEdge > 0 ? (uint)_displayLongEdge : 0u;
     }
 
@@ -188,7 +192,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
 
         _displayLongEdge = next;
         _longEdgeResendCount = 0;
-        if (IsConnected && QualityMode != 1 && QualityMode != StreamQualityModes.Locked)
+        if (IsConnected)
         {
             bool hevcSupported = VideoDisplayRenderer.ProbeHevcDecoderSupported();
             SendQualityPreference(hevcSupported);
@@ -208,7 +212,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
 
         _displayLongEdge = next;
         _longEdgeResendCount = 0;
-        if (IsConnected && QualityMode != 1 && QualityMode != StreamQualityModes.Locked)
+        if (IsConnected)
         {
             bool hevcSupported = VideoDisplayRenderer.ProbeHevcDecoderSupported();
             SendQualityPreference(hevcSupported);
@@ -217,14 +221,15 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
 
     private void EnforceDisplayLongEdge(ProxyWindow pw, VideoStreamTelemetry snap)
     {
-        if (!IsConnected || pw.IsFloatingPopover || _displayLongEdge <= 0 ||
-            QualityMode == 1 || QualityMode == StreamQualityModes.Locked)
-        {
+        if (!IsConnected || pw.IsFloatingPopover)
             return;
-        }
+
+        int negotiatedCap = (int)EffectiveNegotiatedLongEdge();
+        if (negotiatedCap <= 0)
+            return;
 
         int encoded = Math.Max(snap.EncodedWidth, snap.EncodedHeight);
-        if (encoded <= _displayLongEdge + 2)
+        if (encoded <= negotiatedCap + 2)
         {
             _longEdgeResendCount = 0;
             return;
@@ -238,7 +243,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
         _longEdgeResendCount++;
         OpenUULogger.Shared.Debug(
             "CLIENT",
-            $"[{Alias}] stream {snap.EncodedWidth}x{snap.EncodedHeight} exceeds display long edge {_displayLongEdge}; resending stream quality"
+            $"[{Alias}] stream {snap.EncodedWidth}x{snap.EncodedHeight} exceeds display long edge {negotiatedCap}; resending stream quality"
         );
         bool hevcSupported = VideoDisplayRenderer.ProbeHevcDecoderSupported();
         SendQualityPreference(hevcSupported);

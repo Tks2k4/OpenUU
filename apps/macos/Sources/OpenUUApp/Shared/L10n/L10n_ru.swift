@@ -165,6 +165,8 @@ let l10nStrings_ru: [String: String] = [
     "perm_sheet.open_settings": "Открыть настройки",
     "perm_sheet.tip": "Совет: после первого включения «Записи экрана» перезапустите OpenUU, если macOS предложит это сделать.",
     "perm_sheet.relaunch": "Перезапустить",
+    "perm_sheet.reset_reauth": "Сбросить права",
+    "perm_sheet.reset_done": "Старые записи разрешений очищены. Включите их снова в Системных настройках и перезапустите OpenUU.",
     "perm_sheet.open_pending": "Открыть настройку",
     "perm_sheet.start_now": "Готово — включить хост",
     "perm_sheet.recheck": "Проверить снова",

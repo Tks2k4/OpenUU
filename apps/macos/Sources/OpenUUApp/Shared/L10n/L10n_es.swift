@@ -165,6 +165,8 @@ let l10nStrings_es: [String: String] = [
     "perm_sheet.open_settings": "Abrir Ajustes",
     "perm_sheet.tip": "Consejo: Tras activar Grabación de pantalla por primera vez, reinicia OpenUU si macOS lo solicita.",
     "perm_sheet.relaunch": "Reiniciar app",
+    "perm_sheet.reset_reauth": "Reautorizar",
+    "perm_sheet.reset_done": "Se borraron los permisos anteriores. Vuelve a activarlos en Ajustes del Sistema y reinicia OpenUU.",
     "perm_sheet.open_pending": "Abrir ajuste pendiente",
     "perm_sheet.start_now": "Ya los activé — Iniciar anfitrión",
     "perm_sheet.recheck": "Volver a comprobar",

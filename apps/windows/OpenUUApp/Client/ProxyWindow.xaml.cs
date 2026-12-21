@@ -179,6 +179,7 @@ public partial class ProxyWindow : Window
         Renderer.OnBitmapReplaced = bmp =>
         {
             VideoImage.Source = bmp;
+            ApplyVideoScalingMode();
             HevcNoticePanel.Visibility = Visibility.Collapsed;
             ConnectingPlaceholder.Visibility = Visibility.Collapsed;
         };
@@ -216,7 +217,11 @@ public partial class ProxyWindow : Window
             }
         };
         SizeChanged += OnWindowSizeChanged;
-        SizeChanged += (_, _) => ReportDisplayLongEdge();
+        SizeChanged += (_, _) =>
+        {
+            ApplyVideoScalingMode();
+            ReportDisplayLongEdge();
+        };
         StateChanged += (_, _) =>
         {
             if (IsFloatingPopover) return;
@@ -297,7 +302,11 @@ public partial class ProxyWindow : Window
         _hwndSource?.AddHook(WndProc);
 
         // Initial Layout / SizeChanged can run before the Win32 handle exists; report again once HWND is valid.
-        Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(ReportDisplayLongEdge));
+        Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
+        {
+            ApplyVideoScalingMode();
+            ReportDisplayLongEdge(forceExact: true);
+        }));
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -394,6 +403,11 @@ public partial class ProxyWindow : Window
                         }
                         ScheduleAspectSettleFallback();
                     }
+                    Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
+                    {
+                        ApplyVideoScalingMode();
+                        ReportDisplayLongEdge(forceExact: true);
+                    }));
                 }
                 else
                 {
@@ -406,7 +420,11 @@ public partial class ProxyWindow : Window
                 _lastDpiChangedMs = Environment.TickCount64;
                 _suppressResizeSendUntilMs = Math.Max(_suppressResizeSendUntilMs, _lastDpiChangedMs + 600);
                 _settleAspectCts?.Cancel();
-                Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(ReportDisplayLongEdge));
+                Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
+                {
+                    ApplyVideoScalingMode();
+                    ReportDisplayLongEdge(forceExact: true);
+                }));
                 break;
         }
         return IntPtr.Zero;
@@ -673,8 +691,8 @@ public partial class ProxyWindow : Window
             {
                 var work = isInitialAutoSize ? SystemParameters.WorkArea : GetCurrentMonitorWorkAreaDip();
                 bool isCapsuleMaximized = !isInitialAutoSize && _capsuleMaximizeSnapshot.HasValue;
-                double maxW = isCapsuleMaximized ? work.Width : Math.Max(320, work.Width - 40);
-                double maxH = isCapsuleMaximized ? work.Height : Math.Max(240, work.Height - 40);
+                double maxW = isCapsuleMaximized ? work.Width : Math.Max(320, work.Width - 12);
+                double maxH = isCapsuleMaximized ? work.Height : Math.Max(240, work.Height - 12);
                 double activeScale = (!IsFloatingPopover && !isInitialAutoSize && _proportionalScaleFactor is double userScale)
                     ? userScale
                     : 1.0;
@@ -704,7 +722,7 @@ public partial class ProxyWindow : Window
         }
     }
 
-    private void ReportDisplayLongEdge()
+    private void ReportDisplayLongEdge(bool forceExact = false)
     {
         if (IsFloatingPopover || _hwnd == IntPtr.Zero)
             return;
@@ -712,12 +730,15 @@ public partial class ProxyWindow : Window
         double dpi = Math.Max(0.5, Win32Interop.GetDpiScale(_hwnd));
         double w = InteractiveSurface.ActualWidth > 1 ? InteractiveSurface.ActualWidth : ActualWidth;
         double h = InteractiveSurface.ActualHeight > 1 ? InteractiveSurface.ActualHeight : ActualHeight;
-        int longEdge = (int)Math.Ceiling(Math.Max(w, h) * dpi);
+        int rawLongEdge = (int)Math.Round(Math.Max(w, h) * dpi);
+        int longEdge = (rawLongEdge + 1) & ~1;
         if (longEdge < 640)
             return;
 
-        // 64px hysteresis prevents stream quality churn while dragging a window border continuously.
-        if (_lastReportedLongEdge != 0 && Math.Abs(longEdge - _lastReportedLongEdge) < 64)
+        // 64px hysteresis prevents stream quality churn while dragging a window border continuously;
+        // once settled, snap tightly (2px) so the Host encodes at exact even physical pixel dimensions.
+        int threshold = (!forceExact && _isUserBorderResizing) ? 64 : 2;
+        if (_lastReportedLongEdge != 0 && Math.Abs(longEdge - _lastReportedLongEdge) < threshold)
             return;
 
         _lastReportedLongEdge = longEdge;
@@ -730,10 +751,26 @@ public partial class ProxyWindow : Window
 
     private void ApplyVideoScalingMode()
     {
-        RenderOptions.SetBitmapScalingMode(
-            VideoImage,
-            (RenderCapability.Tier >> 16) >= 2 ? BitmapScalingMode.HighQuality : BitmapScalingMode.Linear
-        );
+        BitmapScalingMode mode;
+        if (VideoImage.Source is System.Windows.Media.Imaging.BitmapSource bmp &&
+            bmp.PixelWidth > 0 && bmp.PixelHeight > 0)
+        {
+            double dpi = _hwnd != IntPtr.Zero ? Math.Max(0.5, Win32Interop.GetDpiScale(_hwnd)) : 1.0;
+            double w = InteractiveSurface.ActualWidth > 1 ? InteractiveSurface.ActualWidth : ActualWidth;
+            double h = InteractiveSurface.ActualHeight > 1 ? InteractiveSurface.ActualHeight : ActualHeight;
+            int physW = (int)Math.Round(w * dpi);
+            int physH = (int)Math.Round(h * dpi);
+            bool isPixelExact = Math.Abs(bmp.PixelWidth - physW) <= 1 && Math.Abs(bmp.PixelHeight - physH) <= 1;
+            mode = isPixelExact
+                ? BitmapScalingMode.NearestNeighbor
+                : ((RenderCapability.Tier >> 16) >= 2 ? BitmapScalingMode.HighQuality : BitmapScalingMode.Linear);
+        }
+        else
+        {
+            mode = (RenderCapability.Tier >> 16) >= 2 ? BitmapScalingMode.HighQuality : BitmapScalingMode.Linear;
+        }
+        if (RenderOptions.GetBitmapScalingMode(VideoImage) != mode)
+            RenderOptions.SetBitmapScalingMode(VideoImage, mode);
     }
 
     private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)

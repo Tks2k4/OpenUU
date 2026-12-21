@@ -992,6 +992,8 @@ enum L10n {
             en: "Tip: After granting Screen Recording for the first time, relaunch OpenUU if macOS prompts you to."
         ),
         "perm_sheet.relaunch": Entry(zhHans: "重启应用生效", zhHant: "重啟應用程式生效", en: "Relaunch App"),
+        "perm_sheet.reset_reauth": Entry(zhHans: "重新授权", zhHant: "重新授權", en: "Re-authorize"),
+        "perm_sheet.reset_done": Entry(zhHans: "已清理历史授权记录，请在系统设置中重新勾选并重启 OpenUU。", zhHant: "已清理歷史授權記錄，請在系統設定中重新勾選並重啟 OpenUU。", en: "Previous permission records cleared. Please re-enable them in System Settings and relaunch OpenUU."),
         "perm_sheet.open_pending": Entry(zhHans: "打开待开启项设置", zhHant: "開啟待授權項目設定", en: "Open Missing Setting"),
         "perm_sheet.start_now": Entry(zhHans: "我已开启，立即启动被控", zhHant: "我已開啟，立即啟動被控", en: "I've Enabled Them — Start Host"),
         "perm_sheet.recheck": Entry(zhHans: "重新检测权限", zhHant: "重新偵測權限", en: "Re-check Permissions"),

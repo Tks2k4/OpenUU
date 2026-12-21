@@ -165,6 +165,8 @@ let l10nStrings_ko: [String: String] = [
     "perm_sheet.open_settings": "설정 열기",
     "perm_sheet.tip": "팁: 「화면 기록」을 처음 허용한 뒤 macOS가 재실행을 안내하면 OpenUU를 재실행해 적용하세요.",
     "perm_sheet.relaunch": "앱 재실행",
+    "perm_sheet.reset_reauth": "다시 권한 부여",
+    "perm_sheet.reset_done": "이전 권한 기록을 초기화했습니다. 시스템 설정에서 다시 허용한 후 OpenUU를 재실행해 주세요.",
     "perm_sheet.open_pending": "미허용 설정 열기",
     "perm_sheet.start_now": "권한 허용 완료 — 호스트 시작",
     "perm_sheet.recheck": "권한 다시 확인",

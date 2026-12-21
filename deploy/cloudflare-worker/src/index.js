@@ -66,6 +66,13 @@ async function ensureSchema(db) {
     db.prepare(`
       DROP INDEX IF EXISTS idx_cvs_last_seen
     `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS worker_kv_cache (
+        cache_key TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+      )
+    `),
   ]);
   // In-place migration for existing D1 deployments created before `pin_proof_hex`
   try {
@@ -1282,8 +1289,10 @@ async function handleCommunityFeed(request, reqUrl, env, ctx) {
 }
 
 const VERSION_STATS_RETENTION_MS = 60 * 24 * 3600 * 1000; // 60 days
-const VERSION_STATS_CACHE_TTL_SEC = 300; // 5 minutes
-const VERSION_STATS_CACHE_URL = "https://cache.openuu.internal/v1/latest-release-stats-bundle-v2";
+const VERSION_STATS_CACHE_TTL_SEC = 1800; // 30 minutes
+const VERSION_STATS_CACHE_TTL_MS = VERSION_STATS_CACHE_TTL_SEC * 1000;
+const VERSION_STATS_D1_CACHE_KEY = "version_stats_bundle_v2";
+let versionStatsMemCache = null;
 
 async function runWithVersionSchema(db, fn) {
   try {
@@ -1350,12 +1359,6 @@ async function recordClientVersionSeen(request, channel, env) {
         .bind(clientHash, parsed.platform, parsed.version, channel, now, now)
         .run()
     );
-
-    if (Math.random() < 0.01) {
-      await env.DB.prepare("DELETE FROM client_version_seen WHERE last_seen_ms < ?")
-        .bind(now - VERSION_STATS_RETENTION_MS)
-        .run();
-    }
   } catch {
     // Never let analytics interfere with release check responses
   }
@@ -1452,13 +1455,14 @@ function buildWindowStatsFromGroupedRows(groupedRows, windowKey, globalTotals, g
   };
 }
 
-async function queryVersionStatsBundleFromD1(db) {
+async function queryVersionStatsBundleFromD1(db, ctx) {
   const now = Date.now();
   const c24h = now - 24 * 3600 * 1000;
   const c7d = now - 7 * 24 * 3600 * 1000;
   const c30d = now - 30 * 24 * 3600 * 1000;
+  const retentionCutoff = now - VERSION_STATS_RETENTION_MS;
 
-  // Single sequential table scan computes global totals + all 4 time windows at once
+  // Single sequential table scan computes global totals + all 4 time windows + expired row check at once
   const rowsRes = await runWithVersionSchema(db, () =>
     db
       .prepare(
@@ -1474,12 +1478,13 @@ async function queryVersionStatsBundleFromD1(db) {
            COALESCE(SUM(CASE WHEN last_seen_ms >= ? THEN hits ELSE 0 END), 0) AS hits_7d,
            COALESCE(SUM(CASE WHEN last_seen_ms >= ? THEN 1 ELSE 0 END), 0) AS unique_30d,
            COALESCE(SUM(CASE WHEN last_seen_ms >= ? THEN hits ELSE 0 END), 0) AS hits_30d,
+           COALESCE(SUM(CASE WHEN last_seen_ms < ? THEN 1 ELSE 0 END), 0) AS expired_all,
            MIN(first_seen_ms) AS first_seen_ms,
            MAX(last_seen_ms) AS last_seen_ms
          FROM client_version_seen
          GROUP BY platform, version, channel`
       )
-      .bind(c24h, c24h, c7d, c7d, c30d, c30d)
+      .bind(c24h, c24h, c7d, c7d, c30d, c30d, retentionCutoff)
       .all()
   );
 
@@ -1489,6 +1494,7 @@ async function queryVersionStatsBundleFromD1(db) {
   let unique7d = 0;
   let unique30d = 0;
   let hitsAll = 0;
+  let expiredAll = 0;
   let sinceMs = null;
   let latestSeenMs = null;
 
@@ -1498,10 +1504,25 @@ async function queryVersionStatsBundleFromD1(db) {
     unique7d += Number(r.unique_7d || 0);
     unique30d += Number(r.unique_30d || 0);
     hitsAll += Number(r.hits_all || 0);
+    expiredAll += Number(r.expired_all || 0);
     const fs = Number(r.first_seen_ms || 0);
     const ls = Number(r.last_seen_ms || 0);
     if (fs > 0 && (sinceMs === null || fs < sinceMs)) sinceMs = fs;
     if (ls > 0 && (latestSeenMs === null || ls > latestSeenMs)) latestSeenMs = ls;
+  }
+
+  // Only prune expired rows when the scan confirms rows older than retention actually exist.
+  if (expiredAll > 0) {
+    const prunePromise = db
+      .prepare("DELETE FROM client_version_seen WHERE last_seen_ms < ?")
+      .bind(retentionCutoff)
+      .run()
+      .catch(() => {});
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(prunePromise);
+    } else {
+      await prunePromise;
+    }
   }
 
   const globalTotals = {
@@ -1527,6 +1548,50 @@ async function queryVersionStatsBundleFromD1(db) {
   };
 }
 
+async function readVersionStatsCacheFromD1(db, now) {
+  try {
+    const row = await runWithVersionSchema(db, () =>
+      db
+        .prepare("SELECT payload_json, updated_at_ms FROM worker_kv_cache WHERE cache_key = ?")
+        .bind(VERSION_STATS_D1_CACHE_KEY)
+        .first()
+    );
+    if (!row || !row.payload_json) return null;
+    const updatedAt = Number(row.updated_at_ms || 0);
+    if (!Number.isFinite(updatedAt) || now - updatedAt >= VERSION_STATS_CACHE_TTL_MS) {
+      return null;
+    }
+    const parsed = JSON.parse(String(row.payload_json));
+    if (parsed && parsed.windows && typeof parsed.windows === "object") {
+      return parsed;
+    }
+  } catch {
+    // Fall through to fresh query on corrupted or missing cache
+  }
+  return null;
+}
+
+async function writeVersionStatsCacheToD1(db, bundle) {
+  try {
+    const payloadJson = JSON.stringify(bundle);
+    const updatedAt = Number(bundle?.generated_at_ms || Date.now());
+    await runWithVersionSchema(db, () =>
+      db
+        .prepare(
+          `INSERT INTO worker_kv_cache (cache_key, payload_json, updated_at_ms)
+           VALUES (?, ?, ?)
+           ON CONFLICT(cache_key) DO UPDATE SET
+             payload_json = excluded.payload_json,
+             updated_at_ms = excluded.updated_at_ms`
+        )
+        .bind(VERSION_STATS_D1_CACHE_KEY, payloadJson, updatedAt)
+        .run()
+    );
+  } catch {
+    // Never fail stats response if cache persistence fails
+  }
+}
+
 async function handleLatestReleaseStats(request, reqUrl, env, ctx) {
   const expectedToken = String(env?.OPS_STATS_TOKEN || "").trim();
   if (!expectedToken) {
@@ -1544,44 +1609,34 @@ async function handleLatestReleaseStats(request, reqUrl, env, ctx) {
   try {
     const forceRefresh = reqUrl?.searchParams?.get("refresh") === "1";
     const rawWindow = (reqUrl?.searchParams?.get("window") || "7d").trim().toLowerCase();
-    const cache = typeof caches !== "undefined" && caches?.default ? caches.default : null;
-    const cacheKey = new Request(VERSION_STATS_CACHE_URL, { method: "GET" });
+    const now = Date.now();
 
     let bundle = null;
     let fromCache = false;
 
-    if (!forceRefresh && cache) {
-      const cachedResp = await cache.match(cacheKey);
-      if (cachedResp) {
-        try {
-          const parsed = await cachedResp.json();
-          if (parsed && parsed.windows && typeof parsed.windows === "object") {
-            bundle = parsed;
-            fromCache = true;
-          }
-        } catch {
-          bundle = null;
+    if (!forceRefresh) {
+      if (
+        versionStatsMemCache &&
+        versionStatsMemCache.windows &&
+        now - Number(versionStatsMemCache.generated_at_ms || 0) < VERSION_STATS_CACHE_TTL_MS
+      ) {
+        bundle = versionStatsMemCache;
+        fromCache = true;
+      } else {
+        const cachedBundle = await readVersionStatsCacheFromD1(env.DB, now);
+        if (cachedBundle) {
+          bundle = cachedBundle;
+          versionStatsMemCache = cachedBundle;
+          fromCache = true;
         }
       }
     }
 
     if (!bundle) {
-      bundle = await queryVersionStatsBundleFromD1(env.DB);
+      bundle = await queryVersionStatsBundleFromD1(env.DB, ctx);
+      versionStatsMemCache = bundle;
       fromCache = false;
-      if (cache) {
-        const cacheResp = new Response(JSON.stringify(bundle), {
-          status: 200,
-          headers: {
-            "content-type": "application/json; charset=utf-8",
-            "cache-control": `public, max-age=${VERSION_STATS_CACHE_TTL_SEC}`,
-          },
-        });
-        if (ctx && typeof ctx.waitUntil === "function") {
-          ctx.waitUntil(cache.put(cacheKey, cacheResp));
-        } else {
-          await cache.put(cacheKey, cacheResp);
-        }
-      }
+      await writeVersionStatsCacheToD1(env.DB, bundle);
     }
 
     let bodyObj;

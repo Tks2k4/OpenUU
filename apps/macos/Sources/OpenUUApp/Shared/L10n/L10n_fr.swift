@@ -165,6 +165,8 @@ let l10nStrings_fr: [String: String] = [
     "perm_sheet.open_settings": "Ouvrir Réglages",
     "perm_sheet.tip": "Astuce : après avoir activé l'Enregistrement de l'écran pour la première fois, relancez OpenUU si macOS vous le demande.",
     "perm_sheet.relaunch": "Relancer l'app",
+    "perm_sheet.reset_reauth": "Réautoriser",
+    "perm_sheet.reset_done": "Anciennes autorisations effacées. Veuillez les réactiver dans Réglages Système et relancer OpenUU.",
     "perm_sheet.open_pending": "Ouvrir le réglage manquant",
     "perm_sheet.start_now": "C'est activé — Démarrer l'hôte",
     "perm_sheet.recheck": "Revérifier",

@@ -1736,6 +1736,32 @@ final class AppState: ObservableObject {
         }
     }
 
+    func resetPermissionsAndReauthorize() async {
+        let bundleID = Bundle.main.bundleIdentifier ?? "ren.onekb.openuu"
+        await Task.detached(priority: .userInitiated) {
+            for service in ["ScreenCapture", "Accessibility"] {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+                proc.arguments = ["reset", service, bundleID]
+                proc.standardOutput = FileHandle.nullDevice
+                proc.standardError = FileHandle.nullDevice
+                try? proc.run()
+                proc.waitUntilExit()
+            }
+        }.value
+
+        hasScreenRecordingPermission = false
+        hasDirectCapturePermission = false
+        hasAccessibilityPermission = false
+        permissionCheckFeedback = L10n.t("perm_sheet.reset_done")
+
+        _ = CGRequestScreenCaptureAccess()
+        _ = InputInjector.hasAccessibilityPermission(prompt: true)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     func pollPermissionsInGuideSheet(checkScreenCaptureKit: Bool = false) async {
         hasAccessibilityPermission = InputInjector.hasAccessibilityPermission(prompt: false)
         let preflight = CGPreflightScreenCaptureAccess()
