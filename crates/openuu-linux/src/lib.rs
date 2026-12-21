@@ -3,6 +3,7 @@ pub mod client;
 pub mod host;
 pub mod i18n;
 pub mod keycode;
+pub mod logging;
 pub mod media;
 pub mod models;
 pub mod ui;

@@ -10,15 +10,6 @@ use openuu_linux::models::{app_config_dir, LinuxPrefs};
 use openuu_linux::ui::main_window::{HostUiController, MainWindow};
 
 fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
-
-    let _ = gstreamer::init();
-
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("openuu {}", CoreBridge::core_version());
@@ -63,6 +54,17 @@ fn main() {
         idx += 1;
     }
 
+    let cfg_dir: PathBuf = app_config_dir();
+    if let Some(log_path) = openuu_linux::logging::init(&cfg_dir) {
+        tracing::info!(
+            "OpenUU Linux v{} starting (log={})",
+            CoreBridge::core_version(),
+            log_path.display()
+        );
+    }
+
+    let _ = gstreamer::init();
+
     let mut prefs = LinuxPrefs::load();
     set_language(prefs.language);
 
@@ -72,8 +74,6 @@ fn main() {
     if let Some(pin) = pin_override {
         prefs.host_pin = pin;
     }
-
-    let cfg_dir: PathBuf = app_config_dir();
 
     if headless_host {
         prefs.host_enabled = true;
