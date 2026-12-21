@@ -1071,6 +1071,7 @@ impl OpenUUIrohSession {
                 pairing_pin: cfg.pairing_pin,
                 public_key: public_key_proof,
                 diagnostic_only: false,
+                no_trust: false,
             })),
         };
         let hello_bytes = encode_framed_control(&hello).map_err(js_err)?;
@@ -1446,6 +1447,7 @@ mod interop_tests {
                 pairing_pin: "123456".into(),
                 public_key: String::new(),
                 diagnostic_only: false,
+                no_trust: false,
             })),
         };
         ctrl_send

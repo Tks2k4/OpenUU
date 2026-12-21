@@ -1477,10 +1477,12 @@ async fn complete_host_handshake(
     let verified_peer_key =
         verify_channel_auth_proof(&hello.public_key, &hello.device_id, guard.backend());
 
-    let trusted = verified_peer_key
-        .as_deref()
-        .map(|pk| host_identity.is_trusted_authenticated(&hello.device_id, pk))
-        .unwrap_or(false);
+    let trusted = !host_identity.require_pin_always
+        && !hello.no_trust
+        && verified_peer_key
+            .as_deref()
+            .map(|pk| host_identity.is_trusted_authenticated(&hello.device_id, pk))
+            .unwrap_or(false);
 
     let mut reject_reason = String::new();
     let mut reject_rate_limited = false;
@@ -1626,10 +1628,27 @@ impl PendingClientTransport {
     }
 
     pub async fn handshake_with_options(
+        self,
+        client_identity: &DeviceIdentity,
+        pairing_pin: &str,
+        diagnostic_only: bool,
+    ) -> Result<(
+        Arc<PeerSession>,
+        IncomingChannels,
+        pb::HelloAck,
+        Option<String>,
+        Option<String>,
+    )> {
+        self.handshake_with_trust_options(client_identity, pairing_pin, diagnostic_only, false)
+            .await
+    }
+
+    pub async fn handshake_with_trust_options(
         mut self,
         client_identity: &DeviceIdentity,
         pairing_pin: &str,
         diagnostic_only: bool,
+        no_trust: bool,
     ) -> Result<(
         Arc<PeerSession>,
         IncomingChannels,
@@ -1666,6 +1685,7 @@ impl PendingClientTransport {
             client_identity,
             pairing_pin,
             diagnostic_only,
+            no_trust,
             std::env::consts::OS,
         )
         .await?;
@@ -1848,9 +1868,34 @@ pub async fn connect_to_host_pinned_with_options(
     Option<String>,
     Option<String>,
 )> {
+    connect_to_host_pinned_with_trust_options(
+        client_identity,
+        host_addr,
+        pairing_pin,
+        expected_cert_fingerprint,
+        diagnostic_only,
+        false,
+    )
+    .await
+}
+
+pub async fn connect_to_host_pinned_with_trust_options(
+    client_identity: &DeviceIdentity,
+    host_addr: SocketAddr,
+    pairing_pin: &str,
+    expected_cert_fingerprint: Option<String>,
+    diagnostic_only: bool,
+    no_trust: bool,
+) -> Result<(
+    Arc<PeerSession>,
+    IncomingChannels,
+    pb::HelloAck,
+    Option<String>,
+    Option<String>,
+)> {
     let pending = dial_quinn(host_addr, expected_cert_fingerprint, Some(client_identity), None).await?;
     pending
-        .handshake_with_options(client_identity, pairing_pin, diagnostic_only)
+        .handshake_with_trust_options(client_identity, pairing_pin, diagnostic_only, no_trust)
         .await
 }
 
@@ -1989,6 +2034,7 @@ async fn complete_client_handshake(
     client_identity: &DeviceIdentity,
     pairing_pin: &str,
     diagnostic_only: bool,
+    no_trust: bool,
     client_os: &str,
 ) -> Result<(
     Arc<PeerSession>,
@@ -2008,6 +2054,7 @@ async fn complete_client_handshake(
             pairing_pin: pairing_pin.to_string(),
             public_key: client_proof,
             diagnostic_only,
+            no_trust,
         })),
     };
     ctrl_tx.write_all(&encode_control(&hello)?).await?;
@@ -2921,6 +2968,84 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn require_pin_always_blocks_trusted_passwordless_reconnect() {
+        let mut host_id = DeviceIdentity::ephemeral("Host-RequirePin").unwrap();
+        let client_id = DeviceIdentity::ephemeral("Trusted-Client").unwrap();
+        host_id
+            .trust_peer(TrustedPeer {
+                device_id: client_id.device_id.clone(),
+                device_name: client_id.device_name.clone(),
+                cert_fingerprint: client_id.cert_fingerprint.clone(),
+                endpoint_id: client_id.endpoint_id_str(),
+                device_code: String::new(),
+                last_relay_url: String::new(),
+                last_ticket: String::new(),
+                last_connected_ms: 1,
+                allow_inbound: true,
+            })
+            .unwrap();
+        host_id.require_pin_always = true;
+
+        let endpoint = bind_host_endpoint(&host_id, "127.0.0.1:0".parse().unwrap()).unwrap();
+        let addr = endpoint.local_addr().unwrap();
+
+        let host_id_1 = host_id.clone();
+        let ep_1 = endpoint.clone();
+        let host_task_1 = tokio::spawn(async move {
+            accept_client_session(&ep_1, &host_id_1, Some("654321")).await
+        });
+        let rejected = connect_to_host(&client_id, addr, "").await;
+        assert!(
+            matches!(rejected, Err(OpenUUError::PairingRejected(_))),
+            "require_pin_always must reject empty PIN even for allow_inbound trusted peer"
+        );
+        assert!(matches!(host_task_1.await.unwrap(), Err(OpenUUError::PairingRejected(_))));
+
+        let host_task_2 = tokio::spawn(async move {
+            accept_client_session(&endpoint, &host_id, Some("654321")).await
+        });
+        let (sess, _ch, ack) = connect_to_host(&client_id, addr, "654321")
+            .await
+            .expect("valid PIN must succeed under require_pin_always");
+        assert!(ack.accepted);
+        sess.close();
+        assert!(host_task_2.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn no_trust_hello_blocks_passwordless_bypass_even_when_previously_trusted() {
+        let mut host_id = DeviceIdentity::ephemeral("Host-NoTrust").unwrap();
+        let client_id = DeviceIdentity::ephemeral("Shared-PC").unwrap();
+        host_id
+            .trust_peer(TrustedPeer {
+                device_id: client_id.device_id.clone(),
+                device_name: client_id.device_name.clone(),
+                cert_fingerprint: client_id.cert_fingerprint.clone(),
+                endpoint_id: client_id.endpoint_id_str(),
+                device_code: String::new(),
+                last_relay_url: String::new(),
+                last_ticket: String::new(),
+                last_connected_ms: 1,
+                allow_inbound: true,
+            })
+            .unwrap();
+
+        let endpoint = bind_host_endpoint(&host_id, "127.0.0.1:0".parse().unwrap()).unwrap();
+        let addr = endpoint.local_addr().unwrap();
+
+        let host_task = tokio::spawn(async move {
+            accept_client_session(&endpoint, &host_id, Some("112233")).await
+        });
+
+        let res = connect_to_host_pinned_with_trust_options(&client_id, addr, "", None, false, true).await;
+        assert!(
+            matches!(res, Err(OpenUUError::PairingRejected(_))),
+            "no_trust=true must not bypass PIN using previously stored allow_inbound"
+        );
+        assert!(matches!(host_task.await.unwrap(), Err(OpenUUError::PairingRejected(_))));
+    }
+
+    #[tokio::test]
     async fn wrong_pin_delivers_unified_auth_error_without_connection_lost() {
         let host_id = DeviceIdentity::ephemeral("Host-AuthTest").unwrap();
         let client_id = DeviceIdentity::ephemeral("Client-AuthTest").unwrap();
@@ -3324,6 +3449,7 @@ mod tests {
             BackendRecvStream::Iroh(rx),
             &client_id,
             pin,
+            false,
             false,
             "web",
         )

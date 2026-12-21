@@ -633,6 +633,13 @@
                                                     Style="{StaticResource SecondaryButtonStyle}"
                                                     Click="ToggleQuickPwEyeBtn_Click" />
                                         </Grid>
+                                        <CheckBox x:Name="QuickRememberDeviceCheck"
+                                                  Content="{DynamicResource L_home_remember_device}"
+                                                  FontSize="11.5"
+                                                  Foreground="{StaticResource TextSecondary}"
+                                                  Margin="0,8,0,0"
+                                                  Checked="QuickRememberDeviceCheck_Changed"
+                                                  Unchecked="QuickRememberDeviceCheck_Changed" />
                                     </StackPanel>
 
                                     <Grid>
@@ -1297,15 +1304,37 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- 2. Trusted Peers Whitelist -->
-                        <Border x:Name="TrustedPeersCard" Style="{StaticResource CardBorderStyle}" Visibility="Collapsed" Margin="0,0,0,16">
+                        <!-- 2. Trusted Peers Whitelist & Access Password Policy -->
+                        <Border x:Name="TrustedPeersCard" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,16">
                             <StackPanel>
-                                <TextBlock x:Name="TrustedPeersHeading"
-                                           Text=""
-                                           FontSize="14.5"
-                                           FontWeight="Bold"
-                                           Foreground="{StaticResource TextPrimary}"
-                                           Margin="0,0,0,10" />
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="TrustedPeersHeading"
+                                               Grid.Column="0"
+                                               Text=""
+                                               FontSize="14.5"
+                                               FontWeight="Bold"
+                                               Foreground="{StaticResource TextPrimary}"
+                                               VerticalAlignment="Center" />
+                                    <Button x:Name="RevokeAllTrustBtn"
+                                            Grid.Column="1"
+                                            Content="{DynamicResource L_sec_revoke_all_trust}"
+                                            Visibility="Collapsed"
+                                            Padding="10,3"
+                                            FontSize="11"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Click="RevokeAllTrustBtn_Click" />
+                                </Grid>
+                                <CheckBox x:Name="RequirePinAlwaysCheck"
+                                          Content="{DynamicResource L_sec_require_pin_always}"
+                                          FontSize="12.5"
+                                          Foreground="{StaticResource TextPrimary}"
+                                          Margin="0,0,0,10"
+                                          Checked="RequirePinAlwaysCheck_Changed"
+                                          Unchecked="RequirePinAlwaysCheck_Changed" />
                                 <StackPanel x:Name="TrustedPeersListPanel" />
                             </StackPanel>
                         </Border>

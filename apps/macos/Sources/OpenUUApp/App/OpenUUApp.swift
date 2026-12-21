@@ -121,9 +121,26 @@ final class AppState: ObservableObject {
         }
     }
     @Published var hostPort: UInt16 = 39481
+    private var isSyncingRequirePinFromCore: Bool = false
+    private var isSyncingHostPinFromCore: Bool = false
     @Published var hostPIN: String = UserDefaults.standard.string(forKey: PrefKey.hostPIN) ?? String(format: "%06d", Int.random(in: 0...999999)) {
-        didSet { UserDefaults.standard.set(hostPIN, forKey: PrefKey.hostPIN) }
+        didSet {
+            UserDefaults.standard.set(hostPIN, forKey: PrefKey.hostPIN)
+            if !isSyncingHostPinFromCore && hostPIN != oldValue {
+                hostBridge.revokeAllInboundTrust()
+                refreshIdentitySnapshot(syncWanFields: false)
+            }
+        }
     }
+    @Published var requirePinAlways: Bool = false {
+        didSet {
+            if !isSyncingRequirePinFromCore && requirePinAlways != oldValue {
+                hostBridge.setRequirePinAlways(requirePinAlways)
+                refreshIdentitySnapshot(syncWanFields: false)
+            }
+        }
+    }
+    @Published var rememberQuickConnectDevice: Bool = false
     @Published var isHostPasswordRevealed: Bool = false
     @Published var isQuickPasswordRevealed: Bool = false
     @Published var silentClickMode: Bool = UserDefaults.standard.object(forKey: PrefKey.silentClick) as? Bool ?? true {
@@ -360,9 +377,7 @@ final class AppState: ObservableObject {
     @Published var quickConnectPort: String = UserDefaults.standard.string(forKey: PrefKey.manualHostPort) ?? "39481" {
         didSet { UserDefaults.standard.set(quickConnectPort, forKey: PrefKey.manualHostPort) }
     }
-    @Published var quickConnectPassword: String = UserDefaults.standard.string(forKey: PrefKey.clientPIN) ?? "" {
-        didSet { UserDefaults.standard.set(quickConnectPassword, forKey: PrefKey.clientPIN) }
-    }
+    @Published var quickConnectPassword: String = ""
 
     // Identity & WAN Config state
     @Published var myFormattedDeviceCode: String = "--- --- ---"
@@ -426,6 +441,7 @@ final class AppState: ObservableObject {
 
     init() {
         UserDefaults.standard.set(hostPIN, forKey: PrefKey.hostPIN)
+        UserDefaults.standard.removeObject(forKey: PrefKey.clientPIN)
 
         OpenUULogger.shared.onEntryAppended = { [weak self] entry in
             guard let self, self.hasOpenUserWindows else { return }
@@ -1087,9 +1103,9 @@ final class AppState: ObservableObject {
                 notes: device.notes
             )
         } else {
-            password = device.savedPassword.isEmpty ? typedQuickPW : device.savedPassword
+            password = device.savedPassword.isEmpty ? (sameAsQuickTarget ? typedQuickPW : "") : device.savedPassword
         }
-        sess.connect(password: password, autoOpenDesktop: autoOpenDesktop)
+        sess.connect(password: password, autoOpenDesktop: autoOpenDesktop, noTrust: password.isEmpty)
     }
 
     func chooseTailscalePeer(_ peer: TailPeer) {
@@ -1099,7 +1115,7 @@ final class AppState: ObservableObject {
         selectedTab = .remoteHome
     }
 
-    /// Quick-connect from the Home screen (`远程控制` tab). Automatically enrolls into Device Book on success!
+    /// Quick-connect from the Home screen (`远程控制` tab).
     func connectFromQuickInput(autoOpenDesktop: Bool = false) {
         let rawTarget = DeviceCodeFormatter.sanitizeForUse(quickConnectTarget)
         guard !rawTarget.isEmpty else {
@@ -1111,22 +1127,43 @@ final class AppState: ObservableObject {
         let typedPW = quickConnectPassword.trimmingCharacters(in: .whitespacesAndNewlines)
         let password = !typedPW.isEmpty ? typedPW : (matched?.savedPassword ?? "")
 
-        let device = deviceBook.addOrUpdateDevice(
-            id: matched?.id,
-            alias: matched?.alias ?? "",
-            target: rawTarget,
-            port: port,
-            savedPassword: password,
-            groupTag: matched?.groupTag ?? "常用",
-            isFavorite: matched?.isFavorite ?? false,
-            notes: matched?.notes ?? ""
-        )
+        let device: ManagedRemoteDevice
+        let noTrust: Bool
+        if rememberQuickConnectDevice {
+            device = deviceBook.addOrUpdateDevice(
+                id: matched?.id,
+                alias: matched?.alias ?? "",
+                target: rawTarget,
+                port: port,
+                savedPassword: password,
+                groupTag: matched?.groupTag ?? "常用",
+                isFavorite: matched?.isFavorite ?? false,
+                notes: matched?.notes ?? ""
+            )
+            noTrust = password.isEmpty
+        } else {
+            let digits = rawTarget.filter(\.isNumber)
+            device = matched ?? ManagedRemoteDevice(
+                id: "ephemeral:\(rawTarget)",
+                alias: digits.count == 9 ? L10n.f("book.default_device", String(digits.suffix(4))) : rawTarget,
+                target: rawTarget,
+                port: port,
+                savedPassword: "",
+                groupTag: "常用",
+                isFavorite: false,
+                remoteDeviceID: "",
+                deviceCode: digits.count == 9 ? digits : "",
+                notes: "",
+                lastConnectedMs: 0
+            )
+            noTrust = true
+        }
         let sess = ensureSession(for: device)
         sess.target = rawTarget
         sess.port = port
         sess.bridge.setWanConfig(currentWanConfigModel())
         selectedSessionID = sess.id
-        sess.connect(password: password, autoOpenDesktop: autoOpenDesktop)
+        sess.connect(password: password, autoOpenDesktop: autoOpenDesktop, noTrust: noTrust)
     }
 
     /// Connect directly to a LAN-discovered peer in 1 click.
@@ -1232,18 +1269,22 @@ final class AppState: ObservableObject {
             self.reconcileClipboardSyncState()
             self.clipboardSync.resetPeerState(connectedSess.bridge)
             self.clientNotificationManager.requestPermissionIfNeeded()
-            let saved = self.deviceBook.recordConnectedHost(
-                existingID: connectedSess.id,
-                remoteName: remoteName,
-                remoteDeviceID: remoteDevID,
-                target: connectedSess.target,
-                port: connectedSess.port,
-                passwordUsed: self.quickConnectPassword
-            )
+            if !connectedSess.isEphemeral {
+                let saved = self.deviceBook.recordConnectedHost(
+                    existingID: connectedSess.id,
+                    remoteName: remoteName,
+                    remoteDeviceID: remoteDevID,
+                    target: connectedSess.target,
+                    port: connectedSess.port,
+                    passwordUsed: self.quickConnectPassword
+                )
+                connectedSess.alias = saved.alias
+            } else if !remoteName.isEmpty {
+                connectedSess.alias = remoteName
+            }
             if let ip = connectedSess.connectedTailIP {
                 self.tailscale.remember(ip: ip, device: remoteDevID)
             }
-            connectedSess.alias = saved.alias
             self.selectedSessionID = connectedSess.id
             self.refreshIdentitySnapshot()
             self.objectWillChange.send()
@@ -1370,6 +1411,11 @@ final class AppState: ObservableObject {
         if trustedPeers != mergedTrusted {
             trustedPeers = mergedTrusted
             deviceBook.syncFromTrustedPeers(mergedTrusted)
+        }
+        if requirePinAlways != snap.require_pin_always {
+            isSyncingRequirePinFromCore = true
+            requirePinAlways = snap.require_pin_always
+            isSyncingRequirePinFromCore = false
         }
 
         if syncWanFields {
@@ -1722,7 +1768,9 @@ final class AppState: ObservableObject {
             return
         }
         hostPort = result.boundPort
+        isSyncingHostPinFromCore = true
         hostPIN = result.pin
+        isSyncingHostPinFromCore = false
         isHostRunning = true
         updateHostPowerAssertions()
         syncHostDiagState()
@@ -2195,6 +2243,16 @@ final class AppState: ObservableObject {
         }
         refreshIdentitySnapshot()
         statusLog = L10n.f("log.revoked_trust", peer.device_name)
+    }
+
+    func revokeAllInboundTrust() {
+        hostBridge.revokeAllInboundTrust()
+        probeBridge.revokeAllInboundTrust()
+        for s in sessions.values {
+            s.bridge.revokeAllInboundTrust()
+        }
+        refreshIdentitySnapshot()
+        statusLog = L10n.t("log.revoked_all_trust")
     }
 
     // MARK: - Permissions, Display & Diagnostics

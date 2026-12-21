@@ -683,7 +683,10 @@ final class RemotePeerSession: ObservableObject, Identifiable {
 
     // MARK: - Session Connection & App Launch API
 
-    func connect(password: String, autoOpenDesktop: Bool = false) {
+    var isEphemeral: Bool = false
+
+    func connect(password: String, autoOpenDesktop: Bool = false, noTrust: Bool = false) {
+        isEphemeral = noTrust
         autoOpenFullDesktopOnConnect = autoOpenDesktop
         lastConnectUsedEmptyPassword = password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         connectingStartedAt = Date()
@@ -691,6 +694,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         link = nil
         statusMessage = L10n.f("status.connecting_target", DeviceCodeFormatter.formatInput(target))
         onStateMutated?()
+        bridge.setClientNoTrust(noTrust)
         _ = bridge.connectSmart(target: target, defaultPort: port, pin: password)
     }
 

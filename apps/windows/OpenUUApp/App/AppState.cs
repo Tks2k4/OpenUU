@@ -165,10 +165,51 @@ public sealed class AppState : ObservableBase, IDisposable
                 if (!_suppressServicePush)
                 {
                     _lastLocalPinEditTickMs = Environment.TickCount64;
-                    SchedulePinPushToService(value);
+                    if (IsServiceModeActive)
+                    {
+                        SchedulePinPushToService(value);
+                    }
+                    else
+                    {
+                        HostBridge.RevokeAllInboundTrust();
+                        RefreshIdentitySnapshot();
+                    }
                 }
             }
         }
+    }
+
+    private bool _requirePinAlways = false;
+    public bool RequirePinAlways
+    {
+        get => _requirePinAlways;
+        set
+        {
+            if (SetField(ref _requirePinAlways, value))
+            {
+                if (!_suppressServicePush)
+                {
+                    HostBridge.SetRequirePinAlways(value);
+                    if (IsServiceModeActive)
+                    {
+                        _ = ServiceIpcClient.SendAsync(new ServiceIpcRequest
+                        {
+                            Cmd = "set_config",
+                            Config = new ServiceHostConfigPatch { RequirePinAlways = value }
+                        });
+                    }
+                    RefreshIdentitySnapshot();
+                }
+                StateMutated?.Invoke();
+            }
+        }
+    }
+
+    private bool _rememberQuickConnectDevice = false;
+    public bool RememberQuickConnectDevice
+    {
+        get => _rememberQuickConnectDevice;
+        set => SetField(ref _rememberQuickConnectDevice, value);
     }
 
     private bool _isHostPasswordRevealed = false;
@@ -536,14 +577,7 @@ public sealed class AppState : ObservableBase, IDisposable
     public string QuickConnectPassword
     {
         get => _quickConnectPassword;
-        set
-        {
-            if (SetField(ref _quickConnectPassword, value))
-            {
-                _prefs.ClientPin = value;
-                SavePrefs();
-            }
-        }
+        set => SetField(ref _quickConnectPassword, value);
     }
 
     // Identity & WAN Config State
@@ -778,7 +812,12 @@ public sealed class AppState : ObservableBase, IDisposable
         _hostPin = _prefs.HostPin;
         _quickConnectTarget = DeviceCodeFormatter.FormatInput(_prefs.ManualHostIp);
         _quickConnectPort = string.IsNullOrWhiteSpace(_prefs.ManualHostPort) ? "39481" : _prefs.ManualHostPort;
-        _quickConnectPassword = _prefs.ClientPin;
+        _quickConnectPassword = "";
+        if (!string.IsNullOrEmpty(_prefs.ClientPin))
+        {
+            _prefs.ClientPin = "";
+            SavePrefs();
+        }
         _silentClickMode = _prefs.SilentClick;
         _hoverCursorSync = _prefs.HoverCursor;
         _preventDisplaySleep = _prefs.PreventSleep;
@@ -1232,10 +1271,13 @@ public sealed class AppState : ObservableBase, IDisposable
         }
         else
         {
-            password = string.IsNullOrEmpty(device.SavedPassword) ? typedPw : device.SavedPassword;
+            password = string.IsNullOrEmpty(device.SavedPassword)
+                ? (sameTarget ? typedPw : "")
+                : device.SavedPassword;
         }
 
-        sess.Connect(password, autoOpenDesktop);
+        bool noTrust = string.IsNullOrEmpty(password);
+        sess.Connect(password, autoOpenDesktop, noTrust);
         RefreshConnectedSessionsList();
         return sess;
     }
@@ -1253,23 +1295,42 @@ public sealed class AppState : ObservableBase, IDisposable
         string typedPw = QuickConnectPassword.Trim();
         string password = !string.IsNullOrEmpty(typedPw) ? typedPw : (matched?.SavedPassword ?? "");
 
-        var device = DeviceBook.AddOrUpdateDevice(
-            id: matched?.Id,
-            alias: matched?.Alias ?? "",
-            target: rawTarget,
-            port: port,
-            savedPassword: password,
-            groupTag: matched?.GroupTag ?? "常用",
-            isFavorite: matched?.IsFavorite ?? false,
-            notes: matched?.Notes ?? ""
-        );
+        ManagedRemoteDevice device;
+        bool noTrust;
+        if (RememberQuickConnectDevice)
+        {
+            device = DeviceBook.AddOrUpdateDevice(
+                id: matched?.Id,
+                alias: matched?.Alias ?? "",
+                target: rawTarget,
+                port: port,
+                savedPassword: password,
+                groupTag: matched?.GroupTag ?? "常用",
+                isFavorite: matched?.IsFavorite ?? false,
+                notes: matched?.Notes ?? ""
+            );
+            noTrust = string.IsNullOrEmpty(password);
+        }
+        else
+        {
+            string digits = DeviceCodeFormatter.ExtractNineDigitCode(rawTarget);
+            device = matched ?? new ManagedRemoteDevice
+            {
+                Id = $"ephemeral:{rawTarget}",
+                Alias = string.IsNullOrEmpty(digits) ? rawTarget : L10n.F("book.default_device", digits[^4..]),
+                Target = rawTarget,
+                Port = port,
+                DeviceCode = digits
+            };
+            noTrust = true;
+        }
 
         var sess = EnsureSession(device);
         sess.Target = rawTarget;
         sess.Port = port;
         sess.Bridge.SetWanConfig(CurrentWanConfigModel());
         SelectedSessionId = sess.Id;
-        sess.Connect(password, autoOpenDesktop);
+        sess.Connect(password, autoOpenDesktop, noTrust);
         RefreshConnectedSessionsList();
         return sess;
     }
@@ -1391,15 +1452,22 @@ public sealed class AppState : ObservableBase, IDisposable
                 if (active?.ActivePeerId == remoteDevId)
                     Tailscale.Remember(active.ActiveTailIp, remoteDevId);
             }
-            var saved = DeviceBook.RecordConnectedHost(
-                connectedSess.Id,
-                remoteName,
-                remoteDevId,
-                connectedSess.Target,
-                connectedSess.Port,
-                QuickConnectPassword
-            );
-            connectedSess.Alias = saved.Alias;
+            if (!connectedSess.IsEphemeral)
+            {
+                var saved = DeviceBook.RecordConnectedHost(
+                    connectedSess.Id,
+                    remoteName,
+                    remoteDevId,
+                    connectedSess.Target,
+                    connectedSess.Port,
+                    QuickConnectPassword
+                );
+                connectedSess.Alias = saved.Alias;
+            }
+            else if (!string.IsNullOrWhiteSpace(remoteName))
+            {
+                connectedSess.Alias = remoteName;
+            }
             SelectedSessionId = connectedSess.Id;
             RefreshIdentitySnapshot();
             RefreshConnectedSessionsList();
@@ -1515,6 +1583,17 @@ public sealed class AppState : ObservableBase, IDisposable
 
         if (syncWanFields)
             ApplyWanFields(snap.WanConfig);
+
+        bool prevSuppress = _suppressServicePush;
+        _suppressServicePush = true;
+        try
+        {
+            RequirePinAlways = snap.RequirePinAlways;
+        }
+        finally
+        {
+            _suppressServicePush = prevSuppress;
+        }
     }
 
     private void ApplyWanFields(WanConfigModel cfg)
@@ -1748,6 +1827,24 @@ public sealed class AppState : ObservableBase, IDisposable
         StateMutated?.Invoke();
     }
 
+    public void RevokeAllInboundTrust()
+    {
+        HostBridge.RevokeAllInboundTrust();
+        ProbeBridge.RevokeAllInboundTrust();
+        foreach (var s in _sessions.Values)
+            s.Bridge.RevokeAllInboundTrust();
+        if (IsServiceModeActive)
+        {
+            _ = ServiceIpcClient.SendAsync(new ServiceIpcRequest
+            {
+                Cmd = "revoke_all_inbound_trust"
+            });
+        }
+        RefreshIdentitySnapshot();
+        StatusLog = L10n.T("state.trust_revoked_all");
+        StateMutated?.Invoke();
+    }
+
     // ========================================================================
     // Windows Background Service Mode (OpenUUService + Session-1 SYSTEM Host)
     // ========================================================================
@@ -1960,6 +2057,7 @@ public sealed class AppState : ObservableBase, IDisposable
 
             if (syncWanFields && st.WanConfig != null)
                 ApplyWanFields(st.WanConfig);
+            RequirePinAlways = st.RequirePinAlways;
 
             if (st.RecentLogs is { Count: > 0 })
             {

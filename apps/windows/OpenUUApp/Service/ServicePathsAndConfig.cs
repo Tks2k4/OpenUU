@@ -244,6 +244,7 @@ public sealed class ServiceHostConfigPatch
     [JsonPropertyName("prevent_sleep")] public bool? PreventDisplaySleep { get; set; }
     [JsonPropertyName("app_language")] public string? AppLanguage { get; set; }
     [JsonPropertyName("wan_config")] public WanConfigModel? WanConfig { get; set; }
+    [JsonPropertyName("require_pin_always")] public bool? RequirePinAlways { get; set; }
 }
 
 public sealed class ServiceLogEntryDto
@@ -271,6 +272,7 @@ public sealed class ServiceHostStatusDto
     [JsonPropertyName("host_link_badge")] public string HostLinkBadge { get; set; } = "";
     [JsonPropertyName("last_status_log")] public string LastStatusLog { get; set; } = "";
     [JsonPropertyName("wan_config")] public WanConfigModel WanConfig { get; set; } = new();
+    [JsonPropertyName("require_pin_always")] public bool RequirePinAlways { get; set; }
     [JsonPropertyName("trusted_peers")] public List<TrustedPeerModel> TrustedPeers { get; set; } = new();
     [JsonPropertyName("recent_logs")] public List<ServiceLogEntryDto> RecentLogs { get; set; } = new();
 }

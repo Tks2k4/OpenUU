@@ -169,6 +169,8 @@ pub struct TrustedPeerModel {
     pub last_ticket: String,
     #[serde(default)]
     pub last_connected_ms: u64,
+    #[serde(default)]
+    pub allow_inbound: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -189,6 +191,8 @@ pub struct IdentitySnapshot {
     pub coord_status: String,
     #[serde(default)]
     pub wan_config: WanConfigModel,
+    #[serde(default)]
+    pub require_pin_always: bool,
     #[serde(default)]
     pub trusted_peers: Vec<TrustedPeerModel>,
 }
@@ -580,6 +584,8 @@ pub struct SavedDevice {
     pub os: String,
     #[serde(default)]
     pub last_connected_ms: u64,
+    #[serde(default)]
+    pub allow_inbound: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

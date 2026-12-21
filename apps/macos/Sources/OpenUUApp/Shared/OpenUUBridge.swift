@@ -38,6 +38,7 @@ struct TrustedPeerModel: Codable, Identifiable, Hashable, Sendable {
     let last_relay_url: String
     let last_ticket: String
     let last_connected_ms: UInt64
+    let allow_inbound: Bool
 
     var id: String { device_id }
     var formattedCode: String {
@@ -151,6 +152,7 @@ struct IdentitySnapshotModel: Codable, Sendable {
     let host_ticket: String
     let coord_status: String
     let wan_config: WanConfigModel
+    let require_pin_always: Bool
     let trusted_peers: [TrustedPeerModel]
 }
 
@@ -473,6 +475,21 @@ final class OpenUUBridge: @unchecked Sendable {
         deviceID.withCString { ptr in
             openuu_remove_trusted_peer(runtime, ptr) == 0
         }
+    }
+
+    @discardableResult
+    func setRequirePinAlways(_ requirePinAlways: Bool) -> Bool {
+        openuu_set_require_pin_always(runtime, requirePinAlways) == 0
+    }
+
+    @discardableResult
+    func revokeAllInboundTrust() -> Int32 {
+        openuu_revoke_all_inbound_trust(runtime)
+    }
+
+    @discardableResult
+    func setClientNoTrust(_ noTrust: Bool) -> Bool {
+        openuu_set_client_no_trust(runtime, noTrust) == 0
     }
 
     func generateAccessCode(strongAlphanumeric: Bool) -> String {

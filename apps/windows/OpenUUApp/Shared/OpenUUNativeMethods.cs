@@ -109,6 +109,15 @@ internal static unsafe class OpenUUNativeMethods
     internal static extern int openuu_remove_trusted_peer(IntPtr rt, byte* deviceIdUtf8);
 
     [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_set_require_pin_always(IntPtr rt, [MarshalAs(UnmanagedType.I1)] bool requirePinAlways);
+
+    [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_revoke_all_inbound_trust(IntPtr rt);
+
+    [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_set_client_no_trust(IntPtr rt, [MarshalAs(UnmanagedType.I1)] bool noTrust);
+
+    [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr openuu_generate_access_code([MarshalAs(UnmanagedType.I1)] bool strongAlphanumeric);
 
     [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]

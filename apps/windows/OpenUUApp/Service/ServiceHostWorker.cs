@@ -806,6 +806,8 @@ public sealed class ServiceHostWorker : IDisposable
                     string newPin = _hostBridge.GenerateAccessCode(req.Strong == true);
                     _cfg.HostPin = newPin;
                     ServiceHostConfigStore.Save(_configPath, _cfg);
+                    _hostBridge.RevokeAllInboundTrust();
+                    RefreshIdentitySnapshot();
                     if (_isHostRunning)
                     {
                         StopHostInternal();
@@ -821,6 +823,15 @@ public sealed class ServiceHostWorker : IDisposable
                 case "revoke_trusted_peer":
                     if (!string.IsNullOrWhiteSpace(req.DeviceId))
                         _hostBridge.RemoveTrustedPeer(req.DeviceId);
+                    RefreshIdentitySnapshot();
+                    return new ServiceIpcResponse
+                    {
+                        Ok = true,
+                        Status = BuildStatusDto(req.SinceLogId ?? 0)
+                    };
+
+                case "revoke_all_inbound_trust":
+                    _hostBridge.RevokeAllInboundTrust();
                     RefreshIdentitySnapshot();
                     return new ServiceIpcResponse
                     {
@@ -863,8 +874,15 @@ public sealed class ServiceHostWorker : IDisposable
             if (!string.IsNullOrEmpty(trimmed) && trimmed != _cfg.HostPin)
             {
                 _cfg.HostPin = trimmed;
+                _hostBridge.RevokeAllInboundTrust();
+                RefreshIdentitySnapshot();
                 pinOrPortChanged = true;
             }
+        }
+        if (p.RequirePinAlways.HasValue)
+        {
+            _hostBridge.SetRequirePinAlways(p.RequirePinAlways.Value);
+            RefreshIdentitySnapshot();
         }
         if (p.TargetFps.HasValue && p.TargetFps.Value is 30 or 45 or 60)
         {
@@ -974,6 +992,7 @@ public sealed class ServiceHostWorker : IDisposable
             HostLinkBadge = _hostLinkBadge,
             LastStatusLog = _lastStatusLog,
             WanConfig = _cfg.WanConfig ?? snap.WanConfig,
+            RequirePinAlways = snap.RequirePinAlways,
             TrustedPeers = snap.TrustedPeers,
             RecentLogs = recent
         };

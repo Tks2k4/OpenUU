@@ -217,6 +217,9 @@ public sealed class TrustedPeerModel
     [JsonPropertyName("last_connected_ms")]
     public ulong LastConnectedMs { get; set; }
 
+    [JsonPropertyName("allow_inbound")]
+    public bool AllowInbound { get; set; }
+
     [JsonIgnore]
     public string FormattedCode =>
         DeviceCode.Length == 9
@@ -285,6 +288,9 @@ public sealed class IdentitySnapshotModel
 
     [JsonPropertyName("wan_config")]
     public WanConfigModel WanConfig { get; set; } = new();
+
+    [JsonPropertyName("require_pin_always")]
+    public bool RequirePinAlways { get; set; }
 
     [JsonPropertyName("trusted_peers")]
     public List<TrustedPeerModel> TrustedPeers { get; set; } = new();

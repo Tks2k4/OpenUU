@@ -25,10 +25,10 @@ use crate::identity::{
 use crate::protocol::{pb, AudioCodec, AudioFrame, VideoCodec, VideoFrame, MAX_AUDIO_FRAME_LEN};
 use crate::transport::{
     accept_iroh_incoming_handshake, accept_quinn_incoming_handshake, bind_host_endpoint,
-    connect_to_host_pinned, connect_to_host_pinned_with_options, connect_via_iroh_with_progress,
-    dial_host_pinned, dial_iroh_with_progress, format_iroh_tunnel_ready_step,
-    resolve_host_socket_addr, HostDiagSnapshot, IncomingChannels, LinkDiagReport, PeerSession,
-    PendingClientTransport,
+    connect_to_host_pinned_with_options, connect_to_host_pinned_with_trust_options,
+    connect_via_iroh_with_progress, dial_host_pinned, dial_iroh_with_progress,
+    format_iroh_tunnel_ready_step, resolve_host_socket_addr, HostDiagSnapshot, IncomingChannels,
+    LinkDiagReport, PeerSession, PendingClientTransport,
 };
 
 const HOST_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(12);
@@ -559,6 +559,7 @@ pub struct OpenUURuntime {
     host_ticket: Arc<Mutex<String>>,
     coord_status: Arc<Mutex<String>>,
     host_running: Arc<AtomicBool>,
+    client_no_trust: AtomicBool,
     pin_limiter: PinRateLimiter,
     seq: AtomicU64,
 }
@@ -926,6 +927,7 @@ struct IdentitySnapshotJson {
     host_ticket: String,
     coord_status: String,
     wan_config: WanConfig,
+    require_pin_always: bool,
     trusted_peers: Vec<TrustedPeer>,
 }
 
@@ -1753,6 +1755,7 @@ pub unsafe extern "C" fn openuu_runtime_create(device_name: *const c_char) -> *m
             host_ticket: Arc::new(Mutex::new(String::new())),
             coord_status: Arc::new(Mutex::new("未启动".to_string())),
             host_running: Arc::new(AtomicBool::new(false)),
+            client_no_trust: AtomicBool::new(false),
             pin_limiter: PinRateLimiter::default(),
             seq: AtomicU64::new(10),
         });
@@ -1812,6 +1815,7 @@ pub unsafe extern "C" fn openuu_runtime_create_with_dir(
             host_ticket: Arc::new(Mutex::new(String::new())),
             coord_status: Arc::new(Mutex::new("未启动".to_string())),
             host_running: Arc::new(AtomicBool::new(false)),
+            client_no_trust: AtomicBool::new(false),
             pin_limiter: PinRateLimiter::default(),
             seq: AtomicU64::new(10),
         });
@@ -1886,6 +1890,7 @@ pub unsafe extern "C" fn openuu_get_identity_json(rt: *mut OpenUURuntime) -> *mu
         host_ticket,
         coord_status,
         wan_config: id.wan_config,
+        require_pin_always: id.require_pin_always,
         trusted_peers: trusted,
     };
     let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
@@ -1978,6 +1983,52 @@ pub unsafe extern "C" fn openuu_remove_trusted_peer(
         Ok(false) => 1,
         Err(_) => -4,
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_set_require_pin_always(
+    rt: *mut OpenUURuntime,
+    require_pin_always: bool,
+) -> i32 {
+    if rt.is_null() {
+        return -1;
+    }
+    let rt = &*rt;
+    let Ok(mut guard) = rt.identity.lock() else {
+        return -2;
+    };
+    match guard.set_require_pin_always(require_pin_always) {
+        Ok(()) => 0,
+        Err(_) => -3,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_revoke_all_inbound_trust(rt: *mut OpenUURuntime) -> i32 {
+    if rt.is_null() {
+        return -1;
+    }
+    let rt = &*rt;
+    let Ok(mut guard) = rt.identity.lock() else {
+        return -2;
+    };
+    match guard.revoke_all_inbound_trust() {
+        Ok(count) => count.min(i32::MAX as usize) as i32,
+        Err(_) => -3,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_set_client_no_trust(
+    rt: *mut OpenUURuntime,
+    no_trust: bool,
+) -> i32 {
+    if rt.is_null() {
+        return -1;
+    }
+    let rt = &*rt;
+    rt.client_no_trust.store(no_trust, Ordering::SeqCst);
+    0
 }
 
 #[derive(Deserialize)]
@@ -2329,19 +2380,23 @@ pub unsafe extern "C" fn openuu_start_host(
                             snap.host_os = std::env::consts::OS.to_string();
                             session.set_host_diag_snapshot(snap);
                         }
-                        if let Some(pk) = verified_pk {
-                            if let Ok(mut guard) = identity_arc.lock() {
-                                let _ = guard.trust_peer(TrustedPeer {
-                                    device_id: hello.device_id.clone(),
-                                    device_name: hello.device_name.clone(),
-                                    cert_fingerprint: String::new(),
-                                    endpoint_id: pk,
-                                    device_code: String::new(),
-                                    last_relay_url: String::new(),
-                                    last_ticket: String::new(),
-                                    last_connected_ms: now_epoch_ms(),
-                                    allow_inbound: true,
-                                });
+                        if !hello.diagnostic_only && !hello.no_trust {
+                            if let Some(pk) = verified_pk {
+                                if let Ok(mut guard) = identity_arc.lock() {
+                                    if !guard.require_pin_always {
+                                        let _ = guard.trust_peer(TrustedPeer {
+                                            device_id: hello.device_id.clone(),
+                                            device_name: hello.device_name.clone(),
+                                            cert_fingerprint: String::new(),
+                                            endpoint_id: pk,
+                                            device_code: String::new(),
+                                            last_relay_url: String::new(),
+                                            last_ticket: String::new(),
+                                            last_connected_ms: now_epoch_ms(),
+                                            allow_inbound: true,
+                                        });
+                                    }
+                                }
                             }
                         }
                         if hello.diagnostic_only {
@@ -2732,19 +2787,23 @@ pub unsafe extern "C" fn openuu_start_host(
                                 snap.host_os = std::env::consts::OS.to_string();
                                 session.set_host_diag_snapshot(snap);
                             }
-                            if let Some(pk) = verified_pk {
-                                if let Ok(mut guard) = identity_arc.lock() {
-                                    let _ = guard.trust_peer(TrustedPeer {
-                                        device_id: hello.device_id.clone(),
-                                        device_name: hello.device_name.clone(),
-                                        cert_fingerprint: String::new(),
-                                        endpoint_id: pk,
-                                        device_code: String::new(),
-                                        last_relay_url: String::new(),
-                                        last_ticket: String::new(),
-                                        last_connected_ms: now_epoch_ms(),
-                                        allow_inbound: true,
-                                    });
+                            if !hello.diagnostic_only && !hello.no_trust {
+                                if let Some(pk) = verified_pk {
+                                    if let Ok(mut guard) = identity_arc.lock() {
+                                        if !guard.require_pin_always {
+                                            let _ = guard.trust_peer(TrustedPeer {
+                                                device_id: hello.device_id.clone(),
+                                                device_name: hello.device_name.clone(),
+                                                cert_fingerprint: String::new(),
+                                                endpoint_id: pk,
+                                                device_code: String::new(),
+                                                last_relay_url: String::new(),
+                                                last_ticket: String::new(),
+                                                last_connected_ms: now_epoch_ms(),
+                                                allow_inbound: true,
+                                            });
+                                        }
+                                    }
                                 }
                             }
                             if hello.diagnostic_only {
@@ -2921,6 +2980,7 @@ unsafe fn openuu_connect_client_inner(
     };
     let host_owned = trimmed.to_string();
     let pin_owned = pin_str.trim().to_string();
+    let no_trust = rt_ref.client_no_trust.load(Ordering::SeqCst);
     let identity_arc = Arc::clone(&rt_ref.identity);
     let active_session = Arc::clone(&rt_ref.active_session);
     let audio_cb = Arc::clone(&rt_ref.audio_cb);
@@ -2949,24 +3009,26 @@ unsafe fn openuu_connect_client_inner(
             emit_step(&format!("connect failed: 仅局域网模式已开启，已拦截公网地址 {addr}"));
             return;
         }
-        match connect_to_host_pinned(&cur_id, addr, &pin_owned, None).await {
+        match connect_to_host_pinned_with_trust_options(&cur_id, addr, &pin_owned, None, false, no_trust).await {
             Ok((session, channels, ack, cert_fp, verified_pk)) => {
                 if !is_current() {
                     session.close();
                     return;
                 }
-                if let Ok(mut guard) = identity_arc.lock() {
-                    let _ = guard.trust_peer(TrustedPeer {
-                        device_id: ack.device_id.clone(),
-                        device_name: ack.device_name.clone(),
-                        cert_fingerprint: cert_fp.unwrap_or_default(),
-                        endpoint_id: verified_pk.unwrap_or_default(),
-                        device_code: String::new(),
-                        last_relay_url: String::new(),
-                        last_ticket: format!("{host_owned}:{port}"),
-                        last_connected_ms: now_epoch_ms(),
-                        allow_inbound: false,
-                    });
+                if !no_trust {
+                    if let Ok(mut guard) = identity_arc.lock() {
+                        let _ = guard.trust_peer(TrustedPeer {
+                            device_id: ack.device_id.clone(),
+                            device_name: ack.device_name.clone(),
+                            cert_fingerprint: cert_fp.unwrap_or_default(),
+                            endpoint_id: verified_pk.unwrap_or_default(),
+                            device_code: String::new(),
+                            last_relay_url: String::new(),
+                            last_ticket: format!("{host_owned}:{port}"),
+                            last_connected_ms: now_epoch_ms(),
+                            allow_inbound: false,
+                        });
+                    }
                 }
                 let conn_msg = format!("connected to host: {}", ack.device_name);
                 attach_session_callbacks(
@@ -3176,6 +3238,7 @@ unsafe fn openuu_connect_smart_inner(
         return -4;
     }
     let pin_owned = pin_str.trim().to_string();
+    let no_trust = rt_ref.client_no_trust.load(Ordering::SeqCst);
     let fallback_port = if default_port == 0 { 39481 } else { default_port };
 
     let identity_arc = Arc::clone(&rt_ref.identity);
@@ -3318,7 +3381,7 @@ unsafe fn openuu_connect_smart_inner(
                 ));
                 if let Ok(Ok((session, channels, ack, cert_fp, verified_pk))) = tokio::time::timeout(
                     Duration::from_millis(1800),
-                    connect_to_host_pinned(&cur_id, lan_addr, &pin_owned, expected_fp),
+                    connect_to_host_pinned_with_trust_options(&cur_id, lan_addr, &pin_owned, expected_fp, false, no_trust),
                 )
                 .await
                 {
@@ -3326,18 +3389,20 @@ unsafe fn openuu_connect_smart_inner(
                         session.close();
                         return;
                     }
-                    if let Ok(mut guard) = identity_arc.lock() {
-                        let _ = guard.trust_peer(TrustedPeer {
-                            device_id: ack.device_id.clone(),
-                            device_name: ack.device_name.clone(),
-                            cert_fingerprint: cert_fp.unwrap_or_default(),
-                            endpoint_id: verified_pk.unwrap_or(peer.endpoint_id),
-                            device_code: peer.device_code,
-                            last_relay_url: String::new(),
-                            last_ticket: String::new(),
-                            last_connected_ms: now_epoch_ms(),
-                            allow_inbound: false,
-                        });
+                    if !no_trust {
+                        if let Ok(mut guard) = identity_arc.lock() {
+                            let _ = guard.trust_peer(TrustedPeer {
+                                device_id: ack.device_id.clone(),
+                                device_name: ack.device_name.clone(),
+                                cert_fingerprint: cert_fp.unwrap_or_default(),
+                                endpoint_id: verified_pk.unwrap_or(peer.endpoint_id),
+                                device_code: peer.device_code,
+                                last_relay_url: String::new(),
+                                last_ticket: String::new(),
+                                last_connected_ms: now_epoch_ms(),
+                                allow_inbound: false,
+                            });
+                        }
                     }
                     let conn_msg = format!("connected to host: {} (局域网直连)", ack.device_name);
                     attach_session_callbacks(
@@ -3528,7 +3593,7 @@ unsafe fn openuu_connect_smart_inner(
                         if crate::wan::is_lan_only_allowed_ip(sa.ip()) {
                             emit_step(&format!("正在向 {sa} 发起 QUIC 加密握手与身份验证..."));
                             let fp = Some(tp.cert_fingerprint.clone()).filter(|s| !s.is_empty());
-                            match connect_to_host_pinned(&cur_id, sa, &pin_owned, fp).await {
+                            match connect_to_host_pinned_with_trust_options(&cur_id, sa, &pin_owned, fp, false, no_trust).await {
                                 Ok((session, channels, ack, _, _)) => {
                                     if !is_current() {
                                         session.close();
@@ -3619,7 +3684,7 @@ unsafe fn openuu_connect_smart_inner(
                 if let Ok(sa) = resolve_host_socket_addr(&h, p).await {
                     emit_step(&format!("正在向 {sa} 发起 QUIC 加密握手与身份验证..."));
                     let fp = Some(tp.cert_fingerprint.clone()).filter(|s| !s.is_empty());
-                    match connect_to_host_pinned(&cur_id, sa, &pin_owned, fp).await {
+                    match connect_to_host_pinned_with_trust_options(&cur_id, sa, &pin_owned, fp, false, no_trust).await {
                         Ok((session, channels, ack, _, _)) => {
                             if !is_current() {
                                 session.close();
@@ -3675,9 +3740,9 @@ unsafe fn openuu_connect_smart_inner(
                         if let Some(route) = tail_route {
                             let endpoint = route.endpoint(addr.ip()).await?;
                             return crate::transport::dial_quinn(addr, tail_pin, Some(&cur_id), Some(endpoint))
-                                .await?.handshake(&cur_id, &pin_owned).await;
+                                .await?.handshake_with_trust_options(&cur_id, &pin_owned, false, no_trust).await;
                         }
-                        connect_to_host_pinned(&cur_id, addr, &pin_owned, tail_pin).await
+                        connect_to_host_pinned_with_trust_options(&cur_id, addr, &pin_owned, tail_pin, false, no_trust).await
                     };
                     match connect.await {
                         Ok((session, channels, ack, cert_fp, verified_pk)) => {
@@ -3696,25 +3761,27 @@ unsafe fn openuu_connect_smart_inner(
                                     return;
                                 }
                             }
-                            if let Ok(mut guard) = identity_arc.lock() {
-                                let old = guard.trusted_peers.get(&ack.device_id).cloned();
-                                #[cfg(any(target_os = "macos", windows, target_os = "ios", target_os = "android", target_env = "ohos"))]
-                                let code_and_ticket = tail_code.map(|t| (t.code, t.ticket));
-                                #[cfg(not(any(target_os = "macos", windows, target_os = "ios", target_os = "android", target_env = "ohos")))]
-                                let code_and_ticket: Option<(String, Option<String>)> = None;
-                                let (device_code, ticket) = code_and_ticket.unwrap_or_default();
-                                let _ = guard.trust_peer(TrustedPeer {
-                                    device_id: ack.device_id.clone(),
-                                    device_name: ack.device_name.clone(),
-                                    cert_fingerprint: cert_fp.unwrap_or_default(),
-                                    endpoint_id: verified_pk.unwrap_or_default(),
-                                    device_code,
-                                    last_relay_url: String::new(),
-                                    last_ticket: ticket.or_else(|| old.filter(|p| tail_only && p.last_ticket.starts_with(TICKET_PREFIX))
-                                        .map(|p| p.last_ticket)).unwrap_or_else(|| format!("{host_part}:{port_part}")),
-                                    last_connected_ms: now_epoch_ms(),
-                                    allow_inbound: false,
-                                });
+                            if !no_trust {
+                                if let Ok(mut guard) = identity_arc.lock() {
+                                    let old = guard.trusted_peers.get(&ack.device_id).cloned();
+                                    #[cfg(any(target_os = "macos", windows, target_os = "ios", target_os = "android", target_env = "ohos"))]
+                                    let code_and_ticket = tail_code.map(|t| (t.code, t.ticket));
+                                    #[cfg(not(any(target_os = "macos", windows, target_os = "ios", target_os = "android", target_env = "ohos")))]
+                                    let code_and_ticket: Option<(String, Option<String>)> = None;
+                                    let (device_code, ticket) = code_and_ticket.unwrap_or_default();
+                                    let _ = guard.trust_peer(TrustedPeer {
+                                        device_id: ack.device_id.clone(),
+                                        device_name: ack.device_name.clone(),
+                                        cert_fingerprint: cert_fp.unwrap_or_default(),
+                                        endpoint_id: verified_pk.unwrap_or_default(),
+                                        device_code,
+                                        last_relay_url: String::new(),
+                                        last_ticket: ticket.or_else(|| old.filter(|p| tail_only && p.last_ticket.starts_with(TICKET_PREFIX))
+                                            .map(|p| p.last_ticket)).unwrap_or_else(|| format!("{host_part}:{port_part}")),
+                                        last_connected_ms: now_epoch_ms(),
+                                        allow_inbound: false,
+                                    });
+                                }
                             }
                             let conn_msg = format!("connected to host: {}{}", ack.device_name, if tail_only { " (Tailscale)" } else { "" });
                             attach_session_callbacks(
@@ -4042,7 +4109,7 @@ unsafe fn openuu_connect_smart_inner(
             Some(DialWinner::Direct { is_lan, transport }) => {
                 match tokio::time::timeout(
                     CLIENT_HANDSHAKE_TIMEOUT,
-                    transport.handshake(&cur_id, &pin_owned),
+                    transport.handshake_with_trust_options(&cur_id, &pin_owned, false, no_trust),
                 )
                 .await
                 {
@@ -4052,26 +4119,28 @@ unsafe fn openuu_connect_smart_inner(
                             return;
                         }
                         let link = session.link_telemetry();
-                        if let Some(ref t) = resolved_ticket {
-                            let ticket_str = t.encode().unwrap_or_default();
-                            if let Ok(mut guard) = identity_arc.lock() {
-                                let _ = guard.trust_peer(TrustedPeer {
-                                    device_id: ack.device_id.clone(),
-                                    device_name: ack.device_name.clone(),
-                                    cert_fingerprint: cert_fp
-                                        .unwrap_or_else(|| t.cert_fingerprint.clone()),
-                                    endpoint_id: verified_pk
-                                        .unwrap_or_else(|| t.endpoint_id.clone()),
-                                    device_code: saved_code,
-                                    last_relay_url: t
-                                        .relay_urls
-                                        .first()
-                                        .cloned()
-                                        .unwrap_or_default(),
-                                    last_ticket: ticket_str,
-                                    last_connected_ms: now_epoch_ms(),
-                                    allow_inbound: false,
-                                });
+                        if !no_trust {
+                            if let Some(ref t) = resolved_ticket {
+                                let ticket_str = t.encode().unwrap_or_default();
+                                if let Ok(mut guard) = identity_arc.lock() {
+                                    let _ = guard.trust_peer(TrustedPeer {
+                                        device_id: ack.device_id.clone(),
+                                        device_name: ack.device_name.clone(),
+                                        cert_fingerprint: cert_fp
+                                            .unwrap_or_else(|| t.cert_fingerprint.clone()),
+                                        endpoint_id: verified_pk
+                                            .unwrap_or_else(|| t.endpoint_id.clone()),
+                                        device_code: saved_code,
+                                        last_relay_url: t
+                                            .relay_urls
+                                            .first()
+                                            .cloned()
+                                            .unwrap_or_default(),
+                                        last_ticket: ticket_str,
+                                        last_connected_ms: now_epoch_ms(),
+                                        allow_inbound: false,
+                                    });
+                                }
                             }
                         }
                         #[cfg(feature = "embedded-tsnet")]
@@ -4131,7 +4200,7 @@ unsafe fn openuu_connect_smart_inner(
                 }
                 match tokio::time::timeout(
                     CLIENT_HANDSHAKE_TIMEOUT,
-                    transport.handshake(&cur_id, &pin_owned),
+                    transport.handshake_with_trust_options(&cur_id, &pin_owned, false, no_trust),
                 )
                 .await
                 {
@@ -4287,18 +4356,20 @@ unsafe fn openuu_connect_smart_inner(
                     .map(|t| t.cert_fingerprint.clone())
                     .unwrap_or_default();
 
-                if let Ok(mut guard) = identity_arc.lock() {
-                    let _ = guard.trust_peer(TrustedPeer {
-                        device_id: ack.device_id.clone(),
-                        device_name: ack.device_name.clone(),
-                        cert_fingerprint: cert_fp_str,
-                        endpoint_id: verified_host_pk,
-                        device_code: saved_code,
-                        last_relay_url: relay_str,
-                        last_ticket: ticket_str,
-                        last_connected_ms: now_epoch_ms(),
-                        allow_inbound: false,
-                    });
+                if !no_trust {
+                    if let Ok(mut guard) = identity_arc.lock() {
+                        let _ = guard.trust_peer(TrustedPeer {
+                            device_id: ack.device_id.clone(),
+                            device_name: ack.device_name.clone(),
+                            cert_fingerprint: cert_fp_str,
+                            endpoint_id: verified_host_pk,
+                            device_code: saved_code,
+                            last_relay_url: relay_str,
+                            last_ticket: ticket_str,
+                            last_connected_ms: now_epoch_ms(),
+                            allow_inbound: false,
+                        });
+                    }
                 }
 
                 let mode_zh = match link.mode {

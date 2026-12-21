@@ -702,6 +702,11 @@ struct RemoteControlHomeView: View {
                     .buttonStyle(.borderless)
                     .help(state.isQuickPasswordRevealed ? L10n.t("client.pw_hide_help") : L10n.t("client.pw_show_help"))
                 }
+                Toggle(L10n.t("client.remember_device"), isOn: $state.rememberQuickConnectDevice)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 2)
             }
 
             HStack(spacing: 10) {

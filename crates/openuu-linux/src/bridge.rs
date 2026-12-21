@@ -241,6 +241,18 @@ impl CoreBridge {
         unsafe { openuu_core::ffi::openuu_remove_trusted_peer(self.rt, c_id.as_ptr()) == 0 }
     }
 
+    pub fn set_require_pin_always(&self, require_pin_always: bool) -> bool {
+        unsafe { openuu_core::ffi::openuu_set_require_pin_always(self.rt, require_pin_always) == 0 }
+    }
+
+    pub fn revoke_all_inbound_trust(&self) -> i32 {
+        unsafe { openuu_core::ffi::openuu_revoke_all_inbound_trust(self.rt) }
+    }
+
+    pub fn set_client_no_trust(&self, no_trust: bool) -> bool {
+        unsafe { openuu_core::ffi::openuu_set_client_no_trust(self.rt, no_trust) == 0 }
+    }
+
     pub fn start_discovery(&self) -> bool {
         unsafe { openuu_core::ffi::openuu_start_discovery(self.rt) == 0 }
     }

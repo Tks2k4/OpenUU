@@ -351,6 +351,7 @@ public partial class MainWindow : Window
             QuickPasswordBox.Visibility = _state.IsQuickPasswordRevealed ? Visibility.Visible : Visibility.Collapsed;
             QuickPasswordSecureBox.Visibility = _state.IsQuickPasswordRevealed ? Visibility.Collapsed : Visibility.Visible;
             ToggleQuickPwEyeBtn.Content = _state.IsQuickPasswordRevealed ? "🙈" : "👁";
+            QuickRememberDeviceCheck.IsChecked = _state.RememberQuickConnectDevice;
             QuickBookPickerBtn.Visibility = _state.DeviceBook.Devices.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
             bool anyConnecting = _state.QuickStatusSession?.IsConnecting == true || _state.ConnectedSessions.Any(s => s.IsConnecting);
@@ -1790,15 +1791,26 @@ public partial class MainWindow : Window
     private void RebuildTrustedPeersCard()
     {
         TrustedPeersListPanel.Children.Clear();
-        if (_state.TrustedPeers.Count == 0)
+        RequirePinAlwaysCheck.IsChecked = _state.RequirePinAlways;
+
+        var inboundPeers = _state.TrustedPeers.Where(tp => tp.AllowInbound).ToList();
+        TrustedPeersCard.Visibility = Visibility.Visible;
+        TrustedPeersHeading.Text = L10n.F("sec.trusted_heading", inboundPeers.Count);
+        RevokeAllTrustBtn.Visibility = inboundPeers.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        if (inboundPeers.Count == 0)
         {
-            TrustedPeersCard.Visibility = Visibility.Collapsed;
+            TrustedPeersListPanel.Children.Add(new TextBlock
+            {
+                Text = L10n.T("sec.trusted_empty"),
+                FontSize = 12,
+                Foreground = (SolidColorBrush)FindResource("TextSecondary"),
+                Margin = new Thickness(0, 2, 0, 2)
+            });
             return;
         }
-        TrustedPeersCard.Visibility = Visibility.Visible;
-        TrustedPeersHeading.Text = L10n.F("sec.trusted_heading", _state.TrustedPeers.Count);
 
-        foreach (var tp in _state.TrustedPeers)
+        foreach (var tp in inboundPeers)
         {
             var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
             var left = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -1830,6 +1842,18 @@ public partial class MainWindow : Window
             TrustedPeersListPanel.Children.Add(row);
         }
     }
+
+    private void QuickRememberDeviceCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_syncingUi) _state.RememberQuickConnectDevice = QuickRememberDeviceCheck.IsChecked == true;
+    }
+
+    private void RequirePinAlwaysCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_syncingUi) _state.RequirePinAlways = RequirePinAlwaysCheck.IsChecked == true;
+    }
+
+    private void RevokeAllTrustBtn_Click(object sender, RoutedEventArgs e) => _state.RevokeAllInboundTrust();
 
     // ========================================================================
     // Logs Live Updating

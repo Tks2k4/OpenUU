@@ -740,8 +740,11 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
             pw.MapCtrlToMacCommand = effectiveMap;
     }
 
-    public void Connect(string password, bool autoOpenDesktop = false)
+    public bool IsEphemeral { get; set; }
+
+    public void Connect(string password, bool autoOpenDesktop = false, bool noTrust = false)
     {
+        IsEphemeral = noTrust;
         AutoOpenFullDesktopOnConnect = autoOpenDesktop;
         _lastConnectUsedEmptyPassword = string.IsNullOrWhiteSpace(password);
         ConnectingStartedAtUtc = DateTime.UtcNow;
@@ -750,6 +753,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
         StatusMessage = L10n.F("sess.connecting_to", DeviceCodeFormatter.FormatInput(Target));
         LinkBadge = L10n.T("sess.handshaking");
         OnStateMutated?.Invoke();
+        Bridge.SetClientNoTrust(noTrust);
         Bridge.ConnectSmart(Target, Port, password);
     }
 

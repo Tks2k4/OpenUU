@@ -226,6 +226,24 @@ public sealed unsafe class OpenUUBridge : IDisposable
         }
     }
 
+    public bool SetRequirePinAlways(bool requirePinAlways)
+    {
+        if (_disposed || _runtime == IntPtr.Zero) return false;
+        return OpenUUNativeMethods.openuu_set_require_pin_always(_runtime, requirePinAlways) == 0;
+    }
+
+    public int RevokeAllInboundTrust()
+    {
+        if (_disposed || _runtime == IntPtr.Zero) return -1;
+        return OpenUUNativeMethods.openuu_revoke_all_inbound_trust(_runtime);
+    }
+
+    public bool SetClientNoTrust(bool noTrust)
+    {
+        if (_disposed || _runtime == IntPtr.Zero) return false;
+        return OpenUUNativeMethods.openuu_set_client_no_trust(_runtime, noTrust) == 0;
+    }
+
     public string GenerateAccessCode(bool strongAlphanumeric)
     {
         IntPtr ptr = OpenUUNativeMethods.openuu_generate_access_code(strongAlphanumeric);

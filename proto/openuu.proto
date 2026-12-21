@@ -81,6 +81,7 @@ message Hello {
   string pairing_pin = 5;      // Pairing PIN / access password on first connection
   string public_key = 6;       // Ed25519 EndpointId or TLS cert SHA-256 fingerprint
   bool diagnostic_only = 7;    // Lightweight link check without evicting an active remote desktop session
+  bool no_trust = 8;           // When true, client requests an ephemeral session (do not grant/use passwordless inbound trust)
 }
 
 message HelloAck {

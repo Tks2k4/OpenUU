@@ -134,6 +134,18 @@ int32_t openuu_set_wan_config_json(OpenUURuntime *rt, const char *wan_json);
 /// Removes a trusted peer by `device_id` (revoking passwordless reconnect). Returns 0 if removed.
 int32_t openuu_remove_trusted_peer(OpenUURuntime *rt, const char *device_id);
 
+/// Enables or disables Host-side "always require access PIN" mode (disabling passwordless trusted-peer bypass).
+/// Persisted in `identity.json`. Returns 0 on success.
+int32_t openuu_set_require_pin_always(OpenUURuntime *rt, bool require_pin_always);
+
+/// Revokes inbound passwordless authorization (`allow_inbound`) for all trusted peers on this Host.
+/// Returns the number of revoked peers (>= 0) on success, or negative on error.
+int32_t openuu_revoke_all_inbound_trust(OpenUURuntime *rt);
+
+/// Sets whether subsequent client connects on this runtime request an ephemeral session (`no_trust = true`),
+/// instructing the Host not to grant/use passwordless inbound trust and skipping client-side `trusted_peers` persistence.
+int32_t openuu_set_client_no_trust(OpenUURuntime *rt, bool no_trust);
+
 /// Generates a fresh pairing code (6-digit numeric if `strong_alphanumeric == false`, 8-char alphanumeric if `true`).
 /// Caller must free with `openuu_free_string`.
 char *openuu_generate_access_code(bool strong_alphanumeric);

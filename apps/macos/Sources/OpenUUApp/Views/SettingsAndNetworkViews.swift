@@ -51,17 +51,23 @@ struct SecurityAndPermissionsView: View {
                     }
                 }
 
-                // 2. Trusted Devices Whitelist
-                GroupBox(L10n.f("settings.trusted_group", state.trustedPeers.count)) {
-                    if state.trustedPeers.isEmpty {
-                        Text(L10n.t("settings.trusted_empty"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(state.trustedPeers) { peer in
+                // 2. Trusted Devices Whitelist & Access Password Policy
+                let inboundTrusted = state.trustedPeers.filter { $0.allow_inbound }
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle(L10n.t("settings.require_pin_always"), isOn: $state.requirePinAlways)
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 12.5))
+
+                        Divider()
+
+                        if inboundTrusted.isEmpty {
+                            Text(L10n.t("settings.trusted_empty"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            ForEach(inboundTrusted) { peer in
                                 HStack {
                                     Image(systemName: "checkmark.seal.fill")
                                         .foregroundStyle(.green)
@@ -81,7 +87,18 @@ struct SecurityAndPermissionsView: View {
                                 .padding(.vertical, 2)
                             }
                         }
-                        .padding(10)
+                    }
+                    .padding(10)
+                } label: {
+                    HStack {
+                        Text(L10n.f("settings.trusted_group", inboundTrusted.count))
+                        Spacer()
+                        if !inboundTrusted.isEmpty {
+                            Button(L10n.t("settings.revoke_all_trust")) {
+                                state.revokeAllInboundTrust()
+                            }
+                            .controlSize(.mini)
+                        }
                     }
                 }
             }

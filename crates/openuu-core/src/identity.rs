@@ -102,6 +102,10 @@ pub struct DeviceConfig {
     pub device_code: String,
     #[serde(default)]
     pub wan_config: WanConfig,
+    /// When true, Host always requires the access PIN on incoming connections and never
+    /// bypasses PIN authentication via `trusted_peers` (#76).
+    #[serde(default)]
+    pub require_pin_always: bool,
     #[serde(default)]
     pub trusted_peers: HashMap<String, TrustedPeer>,
 }
@@ -139,6 +143,7 @@ pub struct DeviceIdentity {
     pub iroh_secret: SecretKey,
     pub device_code: String,
     pub wan_config: WanConfig,
+    pub require_pin_always: bool,
     pub config_path: PathBuf,
     pub trusted_peers: HashMap<String, TrustedPeer>,
 }
@@ -247,6 +252,7 @@ impl DeviceIdentity {
             iroh_secret_hex: hex::encode(iroh_secret.to_bytes()),
             device_code: device_code.clone(),
             wan_config: wan_config.clone(),
+            require_pin_always: false,
             trusted_peers: HashMap::new(),
         };
         let serialized = serde_json::to_string_pretty(&cfg)
@@ -262,6 +268,7 @@ impl DeviceIdentity {
             iroh_secret,
             device_code,
             wan_config,
+            require_pin_always: false,
             config_path,
             trusted_peers: HashMap::new(),
         })
@@ -337,6 +344,7 @@ impl DeviceIdentity {
             iroh_secret,
             device_code,
             wan_config: cfg.wan_config,
+            require_pin_always: cfg.require_pin_always,
             config_path: config_path.to_path_buf(),
             trusted_peers: cfg.trusted_peers,
         })
@@ -358,6 +366,7 @@ impl DeviceIdentity {
             iroh_secret,
             device_code,
             wan_config: WanConfig::default(),
+            require_pin_always: false,
             config_path: PathBuf::new(),
             trusted_peers: HashMap::new(),
         })
@@ -464,6 +473,56 @@ impl DeviceIdentity {
         Ok(())
     }
 
+    pub fn set_require_pin_always(&mut self, require_pin_always: bool) -> Result<()> {
+        let previous = self.require_pin_always;
+        self.require_pin_always = require_pin_always;
+        if let Err(err) = self.persist_to_disk() {
+            self.require_pin_always = previous;
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// Revokes inbound passwordless authorization (`allow_inbound`) for all trusted peers.
+    /// Entries that only existed for inbound authorization (no outbound code/ticket) are removed;
+    /// bidirectional entries keep their outbound connection metadata with `allow_inbound = false`.
+    pub fn revoke_all_inbound_trust(&mut self) -> Result<usize> {
+        let mut revoked_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut revoke_map = |map: &mut HashMap<String, TrustedPeer>| {
+            let mut to_remove = Vec::new();
+            for (k, tp) in map.iter_mut() {
+                if tp.allow_inbound {
+                    revoked_ids.insert(k.clone());
+                    tp.allow_inbound = false;
+                    if tp.device_code.is_empty() && tp.last_ticket.is_empty() {
+                        to_remove.push(k.clone());
+                    }
+                }
+            }
+            for k in to_remove {
+                map.remove(&k);
+            }
+        };
+
+        revoke_map(&mut self.trusted_peers);
+
+        if !self.config_path.as_os_str().is_empty() && self.config_path.exists() {
+            let raw = fs::read_to_string(&self.config_path)?;
+            let mut cfg: DeviceConfig = serde_json::from_str(&raw)
+                .map_err(|e| OpenUUError::Crypto(e.to_string()))?;
+            revoke_map(&mut cfg.trusted_peers);
+            for (k, v) in &self.trusted_peers {
+                cfg.trusted_peers.insert(k.clone(), v.clone());
+            }
+            cfg.require_pin_always = self.require_pin_always;
+            self.trusted_peers = cfg.trusted_peers.clone();
+            let serialized = serde_json::to_string_pretty(&cfg)
+                .map_err(|e| OpenUUError::Crypto(e.to_string()))?;
+            write_identity_atomic(&self.config_path, &serialized)?;
+        }
+        Ok(revoked_ids.len())
+    }
+
     fn persist_to_disk(&mut self) -> Result<()> {
         if !self.config_path.as_os_str().is_empty() {
             let mut cfg = if self.config_path.exists() {
@@ -477,6 +536,7 @@ impl DeviceIdentity {
             cfg.iroh_secret_hex = hex::encode(self.iroh_secret.to_bytes());
             cfg.device_code = self.device_code.clone();
             cfg.wan_config = self.wan_config.clone();
+            cfg.require_pin_always = self.require_pin_always;
             // Merge rather than overwrite `trusted_peers` so concurrent runtimes never wipe paired peers!
             for (k, v) in &self.trusted_peers {
                 let should_replace = cfg
@@ -505,6 +565,7 @@ impl DeviceIdentity {
             iroh_secret_hex: hex::encode(self.iroh_secret.to_bytes()),
             device_code: self.device_code.clone(),
             wan_config: self.wan_config.clone(),
+            require_pin_always: self.require_pin_always,
             trusted_peers: self.trusted_peers.clone(),
         }
     }
@@ -748,6 +809,58 @@ mod tests {
             .expect("persist_to_disk must recover cleanly even if on-disk file was corrupted");
         let after_persist = DeviceIdentity::load_or_create(Some(&dir), None).unwrap();
         assert_eq!(after_persist.device_id, healed.device_id);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn require_pin_always_and_revoke_all_inbound_trust_persist_cleanly() {
+        let dir = std::env::temp_dir().join(format!("openuu-pin-policy-{}", Uuid::new_v4()));
+        let mut id = DeviceIdentity::load_or_create(Some(&dir), Some("Host-Policy".into())).unwrap();
+        assert!(!id.require_pin_always);
+
+        // Add one pure-inbound peer and one bidirectional peer (has outbound code).
+        id.trust_peer(TrustedPeer {
+            device_id: "inbound-only".into(),
+            device_name: "Shared-PC".into(),
+            cert_fingerprint: String::new(),
+            endpoint_id: "ep-shared".into(),
+            device_code: String::new(),
+            last_relay_url: String::new(),
+            last_ticket: String::new(),
+            last_connected_ms: 100,
+            allow_inbound: true,
+        })
+        .unwrap();
+        id.trust_peer(TrustedPeer {
+            device_id: "bidir".into(),
+            device_name: "Personal-Mac".into(),
+            cert_fingerprint: String::new(),
+            endpoint_id: "ep-mac".into(),
+            device_code: "123456789".into(),
+            last_relay_url: String::new(),
+            last_ticket: "openuu://ticket".into(),
+            last_connected_ms: 200,
+            allow_inbound: true,
+        })
+        .unwrap();
+
+        id.set_require_pin_always(true).unwrap();
+        let mut reloaded = DeviceIdentity::load_or_create(Some(&dir), None).unwrap();
+        assert!(reloaded.require_pin_always);
+        assert!(reloaded.is_trusted_authenticated("inbound-only", "ep-shared"));
+        assert!(reloaded.is_trusted_authenticated("bidir", "ep-mac"));
+
+        let revoked = reloaded.revoke_all_inbound_trust().unwrap();
+        assert_eq!(revoked, 2);
+
+        let after = DeviceIdentity::load_or_create(Some(&dir), None).unwrap();
+        assert!(after.require_pin_always);
+        assert!(!after.trusted_peers.contains_key("inbound-only"));
+        let bidir = after.trusted_peers.get("bidir").expect("outbound metadata preserved");
+        assert!(!bidir.allow_inbound);
+        assert_eq!(bidir.device_code, "123456789");
+        assert!(!after.is_trusted_authenticated("bidir", "ep-mac"));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -192,9 +192,11 @@ impl MainWindow {
                         TrayCommand::RefreshPin => {
                             let strong = m.prefs.borrow().strong_pin;
                             let new_pin = m.host_ctrl.regenerate_pin(strong);
+                            m.core.revoke_all_inbound_trust();
                             m.pin_label.set_text(&new_pin);
                             m.prefs.borrow_mut().host_pin = new_pin;
                             m.prefs.borrow().save();
+                            m.refresh_permissions_and_trusted();
                         }
                         TrayCommand::Quit => m.app.quit(),
                     }
@@ -291,9 +293,11 @@ impl MainWindow {
             regen_pin_btn.connect_clicked(move |_| {
                 let strong = m.prefs.borrow().strong_pin;
                 let pin = m.host_ctrl.regenerate_pin(strong);
+                m.core.revoke_all_inbound_trust();
                 m.pin_label.set_text(&pin);
                 m.prefs.borrow_mut().host_pin = pin;
                 m.prefs.borrow().save();
+                m.refresh_permissions_and_trusted();
             });
         }
         {
@@ -583,15 +587,41 @@ impl MainWindow {
         env_box.append(&ext_feedback);
         env_frame.set_child(Some(&env_box));
 
+        let trusted_hdr_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
         let trusted_hdr = gtk4::Label::new(Some(tr(
-            "已信任控制端设备（允许免验证码重连本机）",
-            "Trusted Controllers (Passwordless Reconnect)",
+            "免密控制本机的已信任设备",
+            "Inbound Trusted Controllers (Passwordless Reconnect)",
         )));
         trusted_hdr.set_xalign(0.0);
+        trusted_hdr.set_hexpand(true);
         trusted_hdr.add_css_class("heading");
 
+        let revoke_all_btn = gtk4::Button::with_label(tr("全部撤销", "Revoke All"));
+        {
+            let m = self.clone();
+            revoke_all_btn.connect_clicked(move |_| {
+                let _ = m.core.revoke_all_inbound_trust();
+                m.refresh_permissions_and_trusted();
+            });
+        }
+        trusted_hdr_row.append(&trusted_hdr);
+        trusted_hdr_row.append(&revoke_all_btn);
+
+        let require_pin_chk = gtk4::CheckButton::with_label(tr(
+            "每次连接都需要访问密码（禁用已信任设备免密进入）",
+            "Always require access password (disable passwordless reconnect)",
+        ));
+        require_pin_chk.set_active(self.core.identity_snapshot().require_pin_always);
+        {
+            let m = self.clone();
+            require_pin_chk.connect_toggled(move |cb| {
+                let _ = m.core.set_require_pin_always(cb.is_active());
+            });
+        }
+
         page.append(&env_frame);
-        page.append(&trusted_hdr);
+        page.append(&trusted_hdr_row);
+        page.append(&require_pin_chk);
         page.append(&self.trusted_list_box);
 
         scroller.set_child(Some(&page));
@@ -1117,15 +1147,23 @@ impl MainWindow {
             self.trusted_list_box.remove(&child);
         }
         let snap = self.core.identity_snapshot();
-        if snap.trusted_peers.is_empty() {
-            let empty = gtk4::Label::new(Some(tr("暂无已授权免密信任设备。", "No trusted peers.")));
+        let inbound_peers: Vec<_> = snap
+            .trusted_peers
+            .into_iter()
+            .filter(|p| p.allow_inbound)
+            .collect();
+        if inbound_peers.is_empty() {
+            let empty = gtk4::Label::new(Some(tr(
+                "暂无已获免密入站授权的远端控制设备。",
+                "No inbound trusted controllers.",
+            )));
             empty.set_margin_top(12);
             empty.set_margin_bottom(12);
             empty.add_css_class("dim-label");
             self.trusted_list_box.append(&empty);
             return;
         }
-        for peer in snap.trusted_peers {
+        for peer in inbound_peers {
             let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
             row.set_margin_top(8);
             row.set_margin_bottom(8);
