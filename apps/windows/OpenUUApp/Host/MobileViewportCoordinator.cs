@@ -281,7 +281,7 @@ public sealed class MobileViewportCoordinator
                     OpenUULogger.Shared.Info("MOBILE_VP", $"restoring {saved.Count} crash-leftover Windows mobile window(s)");
                     foreach (var rec in saved)
                     {
-                        RestoreSingleRecord(rec);
+                        RestoreSingleRecord(rec, ignoreUserOverride: true);
                     }
                 }
                 _placed.Clear();
@@ -353,11 +353,11 @@ public sealed class MobileViewportCoordinator
         }
         if (rec != null)
         {
-            RestoreSingleRecord(rec);
+            RestoreSingleRecord(rec, ignoreUserOverride: true);
         }
     }
 
-    public void RestoreAll()
+    public void RestoreAll(bool ignoreUserOverride = true)
     {
         List<PlacedWin32WindowRecord> snapshot;
         lock (_gate)
@@ -372,7 +372,7 @@ public sealed class MobileViewportCoordinator
         }
         foreach (var rec in snapshot)
         {
-            RestoreSingleRecord(rec);
+            RestoreSingleRecord(rec, ignoreUserOverride);
         }
     }
 
@@ -422,7 +422,7 @@ public sealed class MobileViewportCoordinator
 
         if (forceRestoreAll || !enabled)
         {
-            RestoreAll();
+            RestoreAll(ignoreUserOverride: true);
             return;
         }
 
@@ -500,12 +500,16 @@ public sealed class MobileViewportCoordinator
             {
                 bool wasMax = Win32Interop.IsZoomed(hwnd);
                 bool wasMin = Win32Interop.IsIconic(hwnd);
+
+                // Capture canonical normal bounds via GetWindowPlacement BEFORE un-maximizing/un-minimizing
+                // so we never record a maximized frame (with -8px margins) or mid-animation rect.
+                bool hasNormalRect = TryGetNormalScreenRect(hwnd, out var origRect);
                 if (wasMin || wasMax)
                 {
                     Win32Interop.ShowWindow(hwnd, Win32Interop.SW_RESTORE);
-                    Thread.Sleep(80);
+                    WaitForNormalWindowState(hwnd, maxWaitMs: 240);
                 }
-                if (!Win32Interop.GetWindowRect(hwnd, out var origRect))
+                if (!hasNormalRect && !Win32Interop.GetWindowRect(hwnd, out origRect))
                     return;
 
                 record = new PlacedWin32WindowRecord
@@ -607,9 +611,9 @@ public sealed class MobileViewportCoordinator
                 targetTop,
                 totalW,
                 totalH,
-                Win32Interop.SWP_NOZORDER | Win32Interop.SWP_NOACTIVATE
+                Win32Interop.SWP_NOZORDER | Win32Interop.SWP_NOACTIVATE | Win32Interop.SWP_FRAMECHANGED
             );
-            Thread.Sleep(40);
+            WaitForSettledWindowRect(hwnd, out _, maxWaitMs: 120);
 
             if (spec.HeightOverflowPolicy == 0)
             {
@@ -630,11 +634,14 @@ public sealed class MobileViewportCoordinator
                             newTop,
                             newTotalW,
                             newTotalH,
-                            Win32Interop.SWP_NOZORDER | Win32Interop.SWP_NOACTIVATE
+                            Win32Interop.SWP_NOZORDER | Win32Interop.SWP_NOACTIVATE | Win32Interop.SWP_FRAMECHANGED
                         );
+                        WaitForSettledWindowRect(hwnd, out _, maxWaitMs: 140);
                     }
                 }
             }
+
+            RefreshWindowFrame(hwnd);
 
             if (Win32Interop.GetWindowRect(hwnd, out var settledRaw))
             {
@@ -685,7 +692,90 @@ public sealed class MobileViewportCoordinator
         OnWindowFitted?.Invoke(spec.TargetWindowId);
     }
 
-    private static void RestoreSingleRecord(PlacedWin32WindowRecord rec)
+    private static bool TryGetNormalScreenRect(IntPtr hwnd, out Win32Interop.RECT rect)
+    {
+        rect = default;
+        var wp = new Win32Interop.WINDOWPLACEMENT
+        {
+            length = Marshal.SizeOf<Win32Interop.WINDOWPLACEMENT>()
+        };
+        if (!Win32Interop.GetWindowPlacement(hwnd, ref wp))
+            return false;
+
+        var norm = wp.rcNormalPosition;
+        if (norm.Width < 100 || norm.Height < 100)
+            return false;
+
+        // GetWindowPlacement returns workspace coordinates; translate to screen coordinates
+        // when the monitor's work area is offset from rcMonitor (e.g., top or left taskbar).
+        int dx = 0;
+        int dy = 0;
+        if (Win32Interop.TryGetMonitorInfoForWindow(hwnd, out var mi))
+        {
+            dx = mi.rcWork.Left - mi.rcMonitor.Left;
+            dy = mi.rcWork.Top - mi.rcMonitor.Top;
+        }
+        rect = new Win32Interop.RECT
+        {
+            Left = norm.Left + dx,
+            Top = norm.Top + dy,
+            Right = norm.Right + dx,
+            Bottom = norm.Bottom + dy
+        };
+        return true;
+    }
+
+    private static void WaitForNormalWindowState(IntPtr hwnd, int maxWaitMs)
+    {
+        int waited = 0;
+        while (waited < maxWaitMs)
+        {
+            if (!Win32Interop.IsWindow(hwnd)) return;
+            if (!Win32Interop.IsZoomed(hwnd) && !Win32Interop.IsIconic(hwnd))
+            {
+                Thread.Sleep(25);
+                return;
+            }
+            Thread.Sleep(20);
+            waited += 20;
+        }
+    }
+
+    private static void WaitForSettledWindowRect(IntPtr hwnd, out Win32Interop.RECT settled, int maxWaitMs)
+    {
+        settled = default;
+        Thread.Sleep(40);
+        if (!Win32Interop.GetWindowRect(hwnd, out var prev))
+            return;
+        int waited = 40;
+        while (waited < maxWaitMs)
+        {
+            Thread.Sleep(25);
+            waited += 25;
+            if (!Win32Interop.GetWindowRect(hwnd, out var cur))
+                break;
+            if (cur.Left == prev.Left && cur.Top == prev.Top && cur.Right == prev.Right && cur.Bottom == prev.Bottom)
+            {
+                settled = cur;
+                return;
+            }
+            prev = cur;
+        }
+        settled = prev;
+    }
+
+    private static void RefreshWindowFrame(IntPtr hwnd)
+    {
+        if (!Win32Interop.IsWindow(hwnd)) return;
+        Win32Interop.RedrawWindow(
+            hwnd,
+            IntPtr.Zero,
+            IntPtr.Zero,
+            Win32Interop.RDW_INVALIDATE | Win32Interop.RDW_ERASE | Win32Interop.RDW_FRAME | Win32Interop.RDW_ALLCHILDREN
+        );
+    }
+
+    private static void RestoreSingleRecord(PlacedWin32WindowRecord rec, bool ignoreUserOverride = false)
     {
         IntPtr hwnd = new(unchecked((int)rec.WindowId));
         if (!Win32Interop.IsWindow(hwnd)) return;
@@ -698,8 +788,9 @@ public sealed class MobileViewportCoordinator
             SendCtrlZoomSteps(-rec.AppliedZoomSteps);
         }
 
-        bool userResizedNow = rec.UserOverridden;
-        if (!userResizedNow &&
+        bool userResizedNow = !ignoreUserOverride && rec.UserOverridden;
+        if (!ignoreUserOverride &&
+            !userResizedNow &&
             rec.HasPlacedGeometry &&
             !Win32Interop.IsIconic(hwnd) &&
             Win32Interop.GetWindowRect(hwnd, out var liveRaw) &&
@@ -713,26 +804,52 @@ public sealed class MobileViewportCoordinator
         {
             int w = Math.Max(200, rec.OrigRight - rec.OrigLeft);
             int h = Math.Max(150, rec.OrigBottom - rec.OrigTop);
-            Win32Interop.ShowWindow(hwnd, Win32Interop.SW_RESTORE);
+            if (Win32Interop.IsZoomed(hwnd) || Win32Interop.IsIconic(hwnd))
+            {
+                Win32Interop.ShowWindow(hwnd, Win32Interop.SW_RESTORE);
+                WaitForNormalWindowState(hwnd, maxWaitMs: 200);
+            }
+
             if (rec.HasPlacedGeometry)
             {
+                // Clamp restored bounds into the monitor work area so custom-chrome titlebars
+                // and close buttons can never be stranded off-screen.
+                var workArea = Win32Interop.GetMonitorWorkArea(hwnd);
+                int clampedW = Math.Min(w, Math.Max(300, workArea.Width + 32));
+                int clampedH = Math.Min(h, Math.Max(200, workArea.Height + 32));
+                int clampedLeft = Math.Clamp(rec.OrigLeft, workArea.Left - 16, Math.Max(workArea.Left - 16, workArea.Right - Math.Min(clampedW, 200)));
+                int clampedTop = Math.Clamp(rec.OrigTop, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - Math.Min(clampedH, 120)));
+
                 Win32Interop.SetWindowPos(
                     hwnd,
                     IntPtr.Zero,
-                    rec.OrigLeft,
-                    rec.OrigTop,
-                    w,
-                    h,
-                    Win32Interop.SWP_NOZORDER | Win32Interop.SWP_NOACTIVATE
+                    clampedLeft,
+                    clampedTop,
+                    clampedW,
+                    clampedH,
+                    Win32Interop.SWP_NOZORDER | Win32Interop.SWP_NOACTIVATE | Win32Interop.SWP_FRAMECHANGED
                 );
+                Thread.Sleep(45);
+                RefreshWindowFrame(hwnd);
             }
             if (rec.WasMaximized)
             {
-                Win32Interop.ShowWindow(hwnd, 3 /* SW_MAXIMIZE */);
+                Win32Interop.ShowWindow(hwnd, Win32Interop.SW_MAXIMIZE);
+                Thread.Sleep(45);
+                Win32Interop.SetWindowPos(
+                    hwnd,
+                    IntPtr.Zero,
+                    0,
+                    0,
+                    0,
+                    0,
+                    Win32Interop.SWP_NOMOVE | Win32Interop.SWP_NOSIZE | Win32Interop.SWP_NOZORDER | Win32Interop.SWP_NOACTIVATE | Win32Interop.SWP_FRAMECHANGED
+                );
+                RefreshWindowFrame(hwnd);
             }
             else if (rec.WasMinimized)
             {
-                Win32Interop.ShowWindow(hwnd, 6 /* SW_MINIMIZE */);
+                Win32Interop.ShowWindow(hwnd, Win32Interop.SW_MINIMIZE);
             }
         }
     }

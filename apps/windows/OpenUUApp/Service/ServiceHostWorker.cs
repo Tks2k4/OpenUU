@@ -542,8 +542,7 @@ public sealed class ServiceHostWorker : IDisposable
         _captureManager.StopAll();
         _activeStreamCount = 0;
         _hostBridge.SendWindowTopology(Array.Empty<WindowTopologyItem>());
-        if (_mobileViewport.CurrentSpec?.Enabled == true)
-            _mobileViewport.ScheduleDisconnectGraceRestore();
+        _mobileViewport.ScheduleDisconnectGraceRestore();
         _lastStatusLog = L10n.T("state.host_streams_stopped");
     }
 

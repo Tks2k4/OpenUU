@@ -1687,8 +1687,7 @@ public sealed class AppState : ObservableBase, IDisposable
         CaptureManager.StopAll();
         ActiveStreamCount = 0;
         HostBridge.SendWindowTopology(Array.Empty<WindowTopologyItem>());
-        if (MobileViewport.CurrentSpec?.Enabled == true)
-            MobileViewport.ScheduleDisconnectGraceRestore();
+        MobileViewport.ScheduleDisconnectGraceRestore();
         StatusLog = L10n.T("state.host_streams_stopped");
     }
 

@@ -31,6 +31,9 @@ public static class Win32Interop
     internal static readonly IntPtr HWND_TOPMOST = new(-1);
     internal static readonly IntPtr HWND_NOTOPMOST = new(-2);
 
+    internal const int SW_SHOWNORMAL = 1;
+    internal const int SW_MAXIMIZE = 3;
+    internal const int SW_MINIMIZE = 6;
     internal const int SW_RESTORE = 9;
     internal const int SW_SHOWNOACTIVATE = 4;
     internal const int SW_SHOW = 5;
@@ -39,7 +42,14 @@ public static class Win32Interop
     internal const uint SWP_NOSIZE = 0x0001;
     internal const uint SWP_NOZORDER = 0x0004;
     internal const uint SWP_NOACTIVATE = 0x0010;
+    internal const uint SWP_FRAMECHANGED = 0x0020;
     internal const uint SWP_ASYNCWINDOWPOS = 0x4000;
+
+    internal const uint RDW_INVALIDATE = 0x0001;
+    internal const uint RDW_ERASE = 0x0004;
+    internal const uint RDW_ALLCHILDREN = 0x0080;
+    internal const uint RDW_UPDATENOW = 0x0100;
+    internal const uint RDW_FRAME = 0x0400;
 
     internal const uint WM_CLOSE = 0x0010;
     internal const uint WM_GETICON = 0x007F;
@@ -182,6 +192,17 @@ public static class Win32Interop
         public RECT rcArea;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct WINDOWPLACEMENT
+    {
+        public int length;
+        public int flags;
+        public int showCmd;
+        public POINT ptMinPosition;
+        public POINT ptMaxPosition;
+        public RECT rcNormalPosition;
+    }
+
     [DllImport("user32.dll")]
     internal static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
@@ -266,6 +287,12 @@ public static class Win32Interop
 
     [DllImport("user32.dll")]
     internal static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT lpwndpl);
+
+    [DllImport("user32.dll")]
+    internal static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
 
     [DllImport("user32.dll")]
     internal static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
@@ -634,23 +661,29 @@ public static class Win32Interop
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     internal static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
-    internal static RECT GetMonitorWorkArea(IntPtr hwnd)
+    internal static bool TryGetMonitorInfoForWindow(IntPtr hwnd, out MONITORINFO info)
     {
+        info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
         try
         {
             uint flag = hwnd == IntPtr.Zero ? 1u /* MONITOR_DEFAULTTOPRIMARY */ : 2u /* MONITOR_DEFAULTTONEAREST */;
             IntPtr hMon = MonitorFromWindow(hwnd, flag);
-            if (hMon != IntPtr.Zero)
+            if (hMon != IntPtr.Zero && GetMonitorInfo(hMon, ref info) && info.rcWork.Width > 200 && info.rcWork.Height > 200)
             {
-                var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
-                if (GetMonitorInfo(hMon, ref mi) && mi.rcWork.Width > 200 && mi.rcWork.Height > 200)
-                {
-                    return mi.rcWork;
-                }
+                return true;
             }
         }
         catch
         {
+        }
+        return false;
+    }
+
+    internal static RECT GetMonitorWorkArea(IntPtr hwnd)
+    {
+        if (TryGetMonitorInfoForWindow(hwnd, out var mi))
+        {
+            return mi.rcWork;
         }
         int w = Math.Max(800, GetSystemMetrics(SM_CXSCREEN));
         int h = Math.Max(600, GetSystemMetrics(SM_CYSCREEN));
