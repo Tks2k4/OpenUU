@@ -701,10 +701,28 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 updateOngoingNotification()
                 pushHostScreenPowerStateToClient(if (!ok && !active) "failed" else "")
             },
+            onAudioFrame = { codec, flags, ch, sr, ptsUs, bytes ->
+                val curHandle = hostRuntimeHandle
+                if (curHandle != 0L && clientWantsAudio) {
+                    OpenUUNativeBridge.nativeSendAudioFrame(
+                        curHandle,
+                        codec,
+                        flags,
+                        ch,
+                        sr,
+                        ptsUs,
+                        bytes,
+                        bytes.size
+                    )
+                }
+            },
+            onAudioStateChanged = { active ->
+                _hostState.update { it.copy(audioCaptureActive = active) }
+            },
             onDisconnected = {
                 isScreenOffActive = false
                 reconcileScreenOffWakeLock(false)
-                _hostState.update { it.copy(isScreenOffActive = false) }
+                _hostState.update { it.copy(isScreenOffActive = false, audioCaptureActive = false) }
                 pushHostScreenPowerStateToClient()
                 if (activeHostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW && _hostState.value.isRunning) {
                     emitHostLog(L10n.t("hsvc.log_priv_disc"))
@@ -795,6 +813,9 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 lastAppsPushedAtMs = 0L
                 updateOngoingNotification()
                 serviceScope.launch {
+                    if (activeHostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW) {
+                        privClient?.setAudioControl(clientWantsAudio, clientWantsMuteHost)
+                    }
                     pushInstalledAppsToClient(force = true)
                     pushHostScreenPowerStateToClient()
                     refreshHostIdentityTicketDelayed()
@@ -864,9 +885,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
             is ControlEvent.AudioControl -> {
                 clientWantsAudio = evt.audioEnabled
                 clientWantsMuteHost = evt.muteHost
-                if (activeHostMode == AndroidHostMode.BASIC_FULLSCREEN) {
-                    reconcileAudioCapture()
-                }
+                reconcileAudioCapture()
             }
             is ControlEvent.LinkQuality -> {
                 congestion.setLinkMode(evt.linkMode)
@@ -1320,6 +1339,15 @@ class AndroidHostService : Service(), NativeCallbackListener {
     }
 
     private fun reconcileAudioCapture() {
+        if (activeHostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW) {
+            serviceScope.launch(Dispatchers.IO) {
+                privClient?.setAudioControl(clientWantsAudio, clientWantsMuteHost)
+            }
+            if (!clientWantsAudio) {
+                _hostState.update { it.copy(audioCaptureActive = false) }
+            }
+            return
+        }
         val mp = mediaProjection
         synchronized(streamLock) {
             if (!clientWantsAudio || activeWindowId == 0 || mp == null) {

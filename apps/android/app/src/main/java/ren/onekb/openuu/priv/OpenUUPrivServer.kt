@@ -32,6 +32,7 @@ import ren.onekb.openuu.MacKeyCodes
 import ren.onekb.openuu.MacModifiers
 import ren.onekb.openuu.OpenUUConstants
 import ren.onekb.openuu.ScreenCaptureEncoder
+import ren.onekb.openuu.SystemAudioEncoder
 import ren.onekb.openuu.lockedFrameRate
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -64,7 +65,7 @@ import kotlin.system.exitProcess
 object OpenUUPrivServer {
 
     const val PROTOCOL_MAGIC: Int = 0x4F555550 // "OUUP"
-    const val SERVER_VERSION: Int = 711
+    const val SERVER_VERSION: Int = 712
 
     // Desktop-calibrated Retina VirtualDisplay defaults:
     // 832x1536 px -> 416x768 pt desktop window (1:1 Retina, fits 13"/14" laptops & 1080p@125% displays unscaled).
@@ -77,6 +78,7 @@ object OpenUUPrivServer {
     const val TYPE_CMD_JSON: Int = 0x01
     const val TYPE_EVENT_JSON: Int = 0x11
     const val TYPE_FRAME_VIDEO: Int = 0x12
+    const val TYPE_FRAME_AUDIO: Int = 0x13
 
     // DisplayManager virtual display flags (including @hide system flags available to UID 2000 / 0)
     private const val VD_FLAG_PUBLIC = 1 shl 0
@@ -168,6 +170,13 @@ object OpenUUPrivServer {
     private var cachedDisplayControlClass: Class<*>? = null
     private var triedLoadingDisplayControl: Boolean = false
 
+    private val audioLock = Any()
+    @Volatile
+    private var privAudioEnabled: Boolean = true
+    @Volatile
+    private var privAudioMuteHost: Boolean = false
+    private var privAudioEncoder: SystemAudioEncoder? = null
+
     private val keepAwakeHeartbeatRunnable = object : Runnable {
         override fun run() {
             if (!physicalScreenOffActive) return
@@ -237,6 +246,7 @@ object OpenUUPrivServer {
 
         Runtime.getRuntime().addShutdownHook(
             Thread({
+                stopPrivAudioCapture()
                 restorePhysicalScreenOnFailSafe("jvm_shutdown")
             }, "OpenUUPrivScreenRestore")
         )
@@ -354,6 +364,7 @@ object OpenUUPrivServer {
         } finally {
             clientOutRef?.let { activeClientStreams.remove(it) }
             if (activeClientStreams.isEmpty()) {
+                stopPrivAudioCapture()
                 restorePhysicalScreenOnFailSafe("last_client_disconnected")
             }
             runCatching { socket.close() }
@@ -515,7 +526,13 @@ object OpenUUPrivServer {
                     }
                 )
             }
+            "set_audio_control" -> {
+                privAudioEnabled = obj.optBoolean("enabled", true)
+                privAudioMuteHost = obj.optBoolean("mute_host", false)
+                reconcilePrivAudioCapture()
+            }
             "shutdown" -> {
+                stopPrivAudioCapture()
                 restorePhysicalScreenOnFailSafe("shutdown_cmd")
                 closeAllWindows()
                 sendEventJsonTo(replyStream, JSONObject().put("event", "bye"))
@@ -1047,6 +1064,7 @@ object OpenUUPrivServer {
                 put("windows", arr)
             }
         )
+        reconcilePrivAudioCapture()
     }
 
     // ---- Physical Display Panel Power Control (LAN-Only Screen-Off, Zero Keyguard Lock) ----
@@ -1636,6 +1654,91 @@ object OpenUUPrivServer {
                     out.writeInt(20 + h264Data.size)
                     out.write(hdr)
                     out.write(h264Data)
+                    out.flush()
+                }.onFailure {
+                    activeClientStreams.remove(out)
+                }
+            }
+        }
+    }
+
+    private fun reconcilePrivAudioCapture() {
+        val hasOpenWindows = synchronized(windowsLock) { windowsById.isNotEmpty() }
+        val shouldCapture = privAudioEnabled && hasOpenWindows && activeClientStreams.isNotEmpty()
+        synchronized(audioLock) {
+            if (!shouldCapture) {
+                val existing = privAudioEncoder
+                if (existing != null) {
+                    privAudioEncoder = null
+                    existing.stop()
+                }
+                return
+            }
+            val existing = privAudioEncoder
+            if (existing != null && existing.isActive) {
+                return
+            }
+            val created = SystemAudioEncoder.forPrivilegedSubmix(
+                context = callerContext,
+                onEncodedAudio = { codec, flags, channels, sampleRate, ptsUs, bytes ->
+                    sendAudioFrame(codec, flags, channels, sampleRate, ptsUs, bytes)
+                },
+                onStateChanged = { active ->
+                    sendEventJson(
+                        JSONObject().apply {
+                            put("event", "audio_state")
+                            put("active", active)
+                        }
+                    )
+                },
+                onLog = ::logLine
+            )
+            val ok = created.start(privAudioMuteHost)
+            privAudioEncoder = if (ok) created else null
+            if (!ok) {
+                sendEventJson(
+                    JSONObject().apply {
+                        put("event", "audio_state")
+                        put("active", false)
+                    }
+                )
+            }
+        }
+    }
+
+    private fun stopPrivAudioCapture() {
+        synchronized(audioLock) {
+            val existing = privAudioEncoder
+            privAudioEncoder = null
+            existing?.stop()
+        }
+    }
+
+    private fun sendAudioFrame(
+        codec: Int,
+        flags: Int,
+        channels: Int,
+        sampleRate: Int,
+        ptsUs: Long,
+        audioData: ByteArray
+    ) {
+        if (audioData.isEmpty()) return
+        val hdr = ByteBuffer.allocate(16).apply {
+            put(codec.toByte())
+            put(flags.toByte())
+            put(channels.toByte())
+            put(0)
+            putInt(sampleRate)
+            putLong(ptsUs)
+        }.array()
+
+        synchronized(writeLock) {
+            for (out in activeClientStreams) {
+                runCatching {
+                    out.writeByte(TYPE_FRAME_AUDIO)
+                    out.writeInt(16 + audioData.size)
+                    out.write(hdr)
+                    out.write(audioData)
                     out.flush()
                 }.onFailure {
                     activeClientStreams.remove(out)

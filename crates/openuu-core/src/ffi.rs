@@ -5421,10 +5421,11 @@ pub unsafe extern "C" fn openuu_send_audio_frame(
         timestamp_us,
         payload,
     };
+    // Preserve strict FIFO ordering on the audio stream: never spawn a detached async task
+    // when the bounded send queue is full, as concurrent sends would reorder AAC frames and
+    // introduce audible glitches. Drop the excess frame under backpressure instead.
     if session.try_send_audio_frame(&frame).is_err() {
-        rt.tokio_rt.spawn(async move {
-            let _ = session.send_audio_frame(&frame).await;
-        });
+        return 1;
     }
     0
 }

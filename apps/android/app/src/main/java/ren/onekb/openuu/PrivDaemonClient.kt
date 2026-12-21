@@ -53,6 +53,15 @@ class PrivDaemonClient(
         isContinuous: Boolean
     ) -> Unit = { _, _, _, _, _, _, _, _ -> },
     private val onScreenPowerChanged: (active: Boolean, ok: Boolean) -> Unit = { _, _ -> },
+    private val onAudioFrame: (
+        codec: Int,
+        flags: Int,
+        channels: Int,
+        sampleRate: Int,
+        ptsUs: Long,
+        data: ByteArray
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    private val onAudioStateChanged: (active: Boolean) -> Unit = {},
     private val onDisconnected: () -> Unit
 ) {
     companion object {
@@ -369,6 +378,14 @@ class PrivDaemonClient(
         }
     )
 
+    fun setAudioControl(enabled: Boolean, muteHost: Boolean): Boolean = sendCmd(
+        JSONObject().apply {
+            put("cmd", "set_audio_control")
+            put("enabled", enabled)
+            put("mute_host", muteHost)
+        }
+    )
+
     private fun sendCmd(obj: JSONObject): Boolean {
         val bytes = obj.toString().toByteArray(Charsets.UTF_8)
         synchronized(writeLock) {
@@ -423,6 +440,25 @@ class PrivDaemonClient(
                                 (width / 2.0f).coerceAtLeast(1f) to (height / 2.0f).coerceAtLeast(1f)
                         }
                         onVideoFrame(windowId, codec, flags, ptsUs, width, height, videoBytes)
+                    }
+                    OpenUUPrivServer.TYPE_FRAME_AUDIO -> {
+                        if (len <= 16) {
+                            if (len > 0) inp.skipBytes(len)
+                            continue
+                        }
+                        val hdrBytes = ByteArray(16)
+                        inp.readFully(hdrBytes)
+                        val bb = ByteBuffer.wrap(hdrBytes)
+                        val codec = bb.get().toInt() and 0xFF
+                        val flags = bb.get().toInt() and 0xFF
+                        val channels = bb.get().toInt() and 0xFF
+                        bb.get() // reserved
+                        val sampleRate = bb.int
+                        val ptsUs = bb.long
+
+                        val audioBytes = ByteArray(len - 16)
+                        inp.readFully(audioBytes)
+                        onAudioFrame(codec, flags, channels, sampleRate, ptsUs, audioBytes)
                     }
                     else -> {
                         val skipBuf = ByteArray(len)
@@ -496,6 +532,9 @@ class PrivDaemonClient(
                     obj.optBoolean("active", false),
                     obj.optBoolean("ok", false)
                 )
+            }
+            "audio_state" -> {
+                onAudioStateChanged(obj.optBoolean("active", false))
             }
         }
     }
