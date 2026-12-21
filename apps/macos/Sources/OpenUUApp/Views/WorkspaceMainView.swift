@@ -1278,6 +1278,12 @@ struct DeviceBookListView: View {
                                                     state.connectDevice(dev, autoOpenDesktop: true)
                                                 }
                                             },
+                                            onOpenFiles: {
+                                                state.openDeviceFiles(dev)
+                                            },
+                                            onOpenTerminal: {
+                                                state.openDeviceTerminal(dev)
+                                            },
                                             onSelectSession: {
                                                 state.selectedSessionID = dev.id
                                             },
@@ -1387,6 +1393,8 @@ private struct ManagedDeviceCardView: View {
     let isSelectedSession: Bool
     var onConnectApps: () -> Void
     var onConnectDesktop: () -> Void
+    var onOpenFiles: () -> Void
+    var onOpenTerminal: () -> Void
     var onSelectSession: () -> Void
     var onDisconnect: () -> Void
     var onToggleStar: () -> Void
@@ -1438,6 +1446,17 @@ private struct ManagedDeviceCardView: View {
                 .buttonStyle(.plain)
 
                 Menu {
+                    Button {
+                        onOpenFiles()
+                    } label: {
+                        Label("打开文件管理", systemImage: "folder")
+                    }
+                    Button {
+                        onOpenTerminal()
+                    } label: {
+                        Label("打开远程终端", systemImage: "terminal")
+                    }
+                    Divider()
                     Button {
                         onDiagnose()
                     } label: {
@@ -1532,6 +1551,20 @@ private struct ManagedDeviceCardView: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
 
+                    Button(action: onOpenFiles) {
+                        Image(systemName: "folder")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("打开文件管理")
+
+                    Button(action: onOpenTerminal) {
+                        Image(systemName: "terminal")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("打开远程终端")
+
                     Button(L10n.t("btn.disconnect"), action: onDisconnect)
                         .buttonStyle(.bordered)
                         .tint(.red)
@@ -1566,6 +1599,20 @@ private struct ManagedDeviceCardView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
 
+                    Button(action: onOpenFiles) {
+                        Image(systemName: "folder")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("无头直连：打开文件管理")
+
+                    Button(action: onOpenTerminal) {
+                        Image(systemName: "terminal")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("无头直连：打开远程终端")
+
                     Button {
                         onDiagnose()
                     } label: {
@@ -1574,10 +1621,6 @@ private struct ManagedDeviceCardView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .help(L10n.t("devices.menu_diagnose"))
-
-                    Button(L10n.t("btn.edit"), action: onEdit)
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                 }
             }
         }
@@ -1744,6 +1787,20 @@ private struct MultiHostAppDrawerView: View {
                 Spacer()
 
                 if let active = activeSession, !isCollapsed {
+                    Button {
+                        active.openFileManager()
+                    } label: {
+                        Label("文件", systemImage: "folder")
+                    }
+                    .controlSize(.mini)
+
+                    Button {
+                        active.openRemoteTerminal()
+                    } label: {
+                        Label("终端", systemImage: "terminal")
+                    }
+                    .controlSize(.mini)
+
                     Button(L10n.t("drawer.refresh_apps")) {
                         active.refreshApps()
                     }

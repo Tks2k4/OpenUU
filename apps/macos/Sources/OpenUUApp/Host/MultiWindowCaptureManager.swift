@@ -1148,8 +1148,7 @@ final class MultiWindowCaptureManager {
         let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return true }
         if !appName.isEmpty && trimmed == appName { return true }
-        let lower = trimmed.lowercased()
-        return lower == "wechat" || trimmed == "微信" || trimmed == "预览" || trimmed == "图片查看" || trimmed == "图片查看器"
+        return AXWindowLookup.isWeChatMainWindowTitle(trimmed) || AXWindowLookup.isWeChatPreviewTitle(trimmed)
     }
 
     /// Queries Accessibility windows (`kAXWindows` + `kAXChildren` + `kAXMainWindow` + `kAXFocusedWindow`) across all shared PIDs

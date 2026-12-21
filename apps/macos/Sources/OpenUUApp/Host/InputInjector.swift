@@ -455,7 +455,14 @@ final class InputInjector: @unchecked Sendable {
                     }
                 } else {
                     let hasSibling = AXWindowLookup.hasOtherNormalOnScreenWindow(pid: resolved.pid, excluding: effectiveWinID)
-                    if hasSibling && isWeChatFramelessPreviewWindow(windowID: effectiveWinID, pid: resolved.pid, rawFrame: resolved.frame) {
+                    let weChatDecision = AXWindowLookup.weChatCloseDecision(
+                        windowID: effectiveWinID,
+                        pid: resolved.pid,
+                        rawFrame: resolved.frame,
+                        windowLayer: resolved.layer,
+                        hasSibling: hasSibling
+                    )
+                    if weChatDecision.shouldTryEscFirst {
                         suppressedCmdWKeyUpWindowID = effectiveWinID
                         closeSpecificRemoteWindow(
                             windowID: effectiveWinID,
@@ -465,7 +472,7 @@ final class InputInjector: @unchecked Sendable {
                         )
                         return
                     }
-                    let focusedOK = activateAndFocusSpecificWindow(
+                    let focusedOK = AXWindowLookup.activateAndFocusWindow(
                         windowID: effectiveWinID,
                         pid: resolved.pid,
                         rawFrame: resolved.frame,
@@ -981,121 +988,32 @@ final class InputInjector: @unchecked Sendable {
         }
     }
 
-    /// Activates `pid`, raises `windowID`, and polls up to ~90ms to verify `kAXFocusedWindowAttribute == windowID`.
-    private func activateAndFocusSpecificWindow(windowID: CGWindowID, pid: pid_t, rawFrame: CGRect, windowLayer: Int) -> Bool {
-        let matched = AXWindowLookup.find(pid: pid, windowID: windowID, frame: rawFrame)
-        let wasActive = NSRunningApplication(processIdentifier: pid)?.isActive ?? false
-        if !wasActive {
-            AXWindowLookup.activateProcess(pid)
-        }
-        if let matched {
-            AXWindowLookup.raise(matched)
-        }
-        for _ in 0..<6 {
-            let activeNow = NSRunningApplication(processIdentifier: pid)?.isActive ?? false
-            if activeNow && AXWindowLookup.focusedWindowID(pid: pid) == windowID {
-                return true
-            }
-            usleep(15_000)
-        }
-        let activeNow = NSRunningApplication(processIdentifier: pid)?.isActive ?? false
-        return activeNow && AXWindowLookup.focusedWindowID(pid: pid) == windowID
-    }
-
-    /// Detects WeChat 4.0's frameless Qt singleton Image/Video Preview window (`PreviewWindow`), where invoking
-    /// AppKit's hidden `NSWindowCloseButton` (`kAXCloseButtonAttribute`) or `⌘W` tears down the Cocoa `NSWindow`
-    /// without running WeChat's C++ `PreviewController` close lifecycle (wedging all future image opens until WeChat restarts).
-    private func isWeChatFramelessPreviewWindow(windowID: CGWindowID, pid: pid_t, rawFrame: CGRect) -> Bool {
-        guard let running = NSRunningApplication(processIdentifier: pid),
-              running.bundleIdentifier == WindowCatalog.weChatBundleID else {
-            return false
-        }
-        let cgTitle = ((CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]])?.first?[kCGWindowName as String] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let axTitle = AXWindowLookup.find(pid: pid, windowID: windowID, frame: rawFrame)
-            .flatMap { AXWindowLookup.title(of: $0) }?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let title = !axTitle.isEmpty ? axTitle : cgTitle
-        if title.isEmpty { return true }
-        return title == "预览" || title == "图片查看" || title == "图片查看器"
-    }
-
-    /// Deterministically closes ONLY `windowID` without ever sending an unfocused `⌘W` that could close a sibling main window.
+    /// Deterministically closes ONLY `windowID` via the unified `AXWindowLookup.closeWindowSafely` pipeline
+    /// (with WeChat Esc-first protection and no-fallthrough guard for preview/frameless windows).
     private func closeSpecificRemoteWindow(windowID: CGWindowID, pid: pid_t, rawFrame: CGRect, windowLayer: Int) {
         onBeforeCloseWindow?(windowID)
-        let hasSibling = AXWindowLookup.hasOtherNormalOnScreenWindow(pid: pid, excluding: windowID)
-
-        // For WeChat 4.0's frameless Qt Image/Video Viewer, ALWAYS dispatch `Esc` first so WeChat's C++
-        // `PreviewController` runs its own close animation and resets its singleton state cleanly.
-        if hasSibling && isWeChatFramelessPreviewWindow(windowID: windowID, pid: pid, rawFrame: rawFrame) {
-            _ = activateAndFocusSpecificWindow(windowID: windowID, pid: pid, rawFrame: rawFrame, windowLayer: windowLayer)
-            if let down = CGEvent(keyboardEventSource: nil, virtualKey: 53 /* Esc */, keyDown: true),
-               let up = CGEvent(keyboardEventSource: nil, virtualKey: 53 /* Esc */, keyDown: false) {
-                down.flags = []
-                up.flags = []
-                if NSRunningApplication(processIdentifier: pid)?.isActive == true {
+        AXWindowLookup.closeWindowSafely(
+            windowID: windowID,
+            pid: pid,
+            rawFrame: rawFrame,
+            windowLayer: windowLayer,
+            sendCmdW: { [weak self] in
+                guard let self else { return }
+                if let down = CGEvent(keyboardEventSource: self.privateEventSource, virtualKey: 13 /* W */, keyDown: true),
+                   let up = CGEvent(keyboardEventSource: self.privateEventSource, virtualKey: 13 /* W */, keyDown: false) {
+                    self.transitionInjectedModifiers(to: .maskCommand, useHIDTap: true, pid: 0)
+                    Self.applyModifierFlags(.maskCommand, to: down)
+                    Self.applyModifierFlags(.maskCommand, to: up)
                     down.post(tap: .cghidEventTap)
                     usleep(12_000)
                     up.post(tap: .cghidEventTap)
-                } else {
-                    down.postToPid(pid)
-                    usleep(12_000)
-                    up.postToPid(pid)
+                    self.releaseAllInjectedModifiers()
                 }
+            },
+            onLog: { [weak self] msg in
+                self?.onDebugLog?(msg)
             }
-            usleep(160_000)
-            if !AXWindowLookup.isWindowOnScreen(windowID) {
-                onDebugLog?(L10n.f("log.input_closed_preview_esc", windowID))
-                return
-            }
-        }
-
-        if let matched = AXWindowLookup.find(pid: pid, windowID: windowID, frame: rawFrame),
-           AXWindowLookup.pressCloseButton(of: matched) {
-            usleep(65_000)
-            if !AXWindowLookup.isWindowOnScreen(windowID) {
-                onDebugLog?(L10n.f("log.input_closed_win", windowID))
-                return
-            }
-        }
-
-        let focusedOK = activateAndFocusSpecificWindow(windowID: windowID, pid: pid, rawFrame: rawFrame, windowLayer: windowLayer)
-
-        if focusedOK || !hasSibling {
-            if let down = CGEvent(keyboardEventSource: privateEventSource, virtualKey: 13 /* W */, keyDown: true),
-               let up = CGEvent(keyboardEventSource: privateEventSource, virtualKey: 13 /* W */, keyDown: false) {
-                transitionInjectedModifiers(to: .maskCommand, useHIDTap: true, pid: 0)
-                Self.applyModifierFlags(.maskCommand, to: down)
-                Self.applyModifierFlags(.maskCommand, to: up)
-                down.post(tap: .cghidEventTap)
-                usleep(12_000)
-                up.post(tap: .cghidEventTap)
-                releaseAllInjectedModifiers()
-            }
-            usleep(65_000)
-            if !AXWindowLookup.isWindowOnScreen(windowID) {
-                onDebugLog?(L10n.f("log.input_closed_cmdw", windowID))
-                return
-            }
-        }
-
-        // Safe fallback (e.g. borderless/non-focusable image viewer or preview panel while WeChat main window is open):
-        // send `Esc` (NEVER `⌘W`!), which dismisses image viewers/previews without ever closing WeChat's main window.
-        if let down = CGEvent(keyboardEventSource: nil, virtualKey: 53 /* Esc */, keyDown: true),
-           let up = CGEvent(keyboardEventSource: nil, virtualKey: 53 /* Esc */, keyDown: false) {
-            down.flags = []
-            up.flags = []
-            if NSRunningApplication(processIdentifier: pid)?.isActive == true {
-                down.post(tap: .cghidEventTap)
-                usleep(12_000)
-                up.post(tap: .cghidEventTap)
-            } else {
-                down.postToPid(pid)
-                usleep(12_000)
-                up.postToPid(pid)
-            }
-            onDebugLog?(L10n.f("log.input_closed_preview_safe", windowID))
-        }
+        )
     }
 
     private func isPointOnAnyDisplay(_ point: CGPoint) -> Bool {

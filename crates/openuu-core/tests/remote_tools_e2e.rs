@@ -262,8 +262,10 @@ async fn e2e_lan_quic_files_and_terminal_with_policy_enforcement() {
     let client_work = temp_dir("lan_client");
 
     let mut host_id = DeviceIdentity::ephemeral("Host-LAN").unwrap();
-    host_id.allow_remote_files = true;
-    host_id.allow_remote_terminal = false; // Default secure off; will test rejection then dynamic enable!
+    // Defaults are now enabled for both files and terminal; explicitly disable terminal to test enforcement.
+    assert!(host_id.allow_remote_files);
+    assert!(host_id.allow_remote_terminal);
+    host_id.allow_remote_terminal = false;
     host_id.remote_files_root = host_root.to_string_lossy().to_string();
     let client_id = DeviceIdentity::ephemeral("Client-LAN").unwrap();
 

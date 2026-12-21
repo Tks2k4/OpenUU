@@ -659,7 +659,7 @@ impl Default for HostToolPolicy {
     fn default() -> Self {
         Self {
             allow_files: true,
-            allow_terminal: false,
+            allow_terminal: true,
             files_root: String::new(),
         }
     }

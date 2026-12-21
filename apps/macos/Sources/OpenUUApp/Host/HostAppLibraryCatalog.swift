@@ -580,12 +580,16 @@ final class HostAppLibraryCatalog {
         let resolvedPID = (info?[kCGWindowOwnerPID as String] as? NSNumber).map { pid_t($0.int32Value) } ?? fallbackPID
         guard resolvedPID > 0 else { return }
         let frame = (info?[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
-        guard let axWin = AXWindowLookup.find(pid: resolvedPID, windowID: windowID, frame: frame) else { return }
-        if AXWindowLookup.isFullScreen(axWin) {
-            _ = AXWindowLookup.setFullScreen(axWin, false)
-            usleep(450_000)
-        }
-        _ = AXWindowLookup.pressCloseButton(of: axWin)
+        let layer = (info?[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+        AXWindowLookup.closeWindowSafely(
+            windowID: windowID,
+            pid: resolvedPID,
+            rawFrame: frame,
+            windowLayer: layer,
+            onLog: { msg in
+                print("[HostAppLibraryCatalog] \(msg)")
+            }
+        )
     }
 
     private func quitApplication(

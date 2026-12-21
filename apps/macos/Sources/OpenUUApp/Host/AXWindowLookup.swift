@@ -337,11 +337,23 @@ enum AXWindowLookup {
         AXUIElementPerformAction(element, kAXRaiseAction as CFString)
     }
 
-    /// Presses the window's own Accessibility Close button (`kAXCloseButtonAttribute` -> `kAXPressAction`).
-    /// Unlike `⌘W` (which AppKit routes through `keyWindow` -> `mainWindow` and can accidentally close WeChat's
-    /// main window when a child/image window isn't key), `kAXPressAction` acts strictly on THIS window instance.
-    @discardableResult
-    static func pressCloseButton(of element: AXUIElement) -> Bool {
+    /// Pure geometry check that filters out hidden/zero-size/off-window AppKit stub close buttons
+    /// (commonly exposed by frameless Qt windows such as WeChat's Image/Video Preview).
+    static func isCloseButtonFrameVisible(buttonFrame: CGRect, windowFrame: CGRect?) -> Bool {
+        guard buttonFrame.width >= 6, buttonFrame.height >= 6 else {
+            return false
+        }
+        if let windowFrame, !windowFrame.isEmpty {
+            let center = CGPoint(x: buttonFrame.midX, y: buttonFrame.midY)
+            if !windowFrame.insetBy(dx: -4, dy: -4).contains(center) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Returns `true` if `element` exposes an enabled, visibly laid-out native macOS Close button.
+    static func hasVisibleCloseButton(of element: AXUIElement) -> Bool {
         var closeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXCloseButtonAttribute as CFString, &closeRef) == .success,
               let raw = closeRef,
@@ -355,7 +367,250 @@ enum AXWindowLookup {
            !enabled.boolValue {
             return false
         }
+        if let btnFrame = frame(of: closeBtn) {
+            return isCloseButtonFrameVisible(buttonFrame: btnFrame, windowFrame: frame(of: element))
+        }
+        return true
+    }
+
+    /// Presses the window's own visible Accessibility Close button (`kAXCloseButtonAttribute` -> `kAXPressAction`).
+    /// Unlike `⌘W` (which AppKit routes through `keyWindow` -> `mainWindow` and can accidentally close WeChat's
+    /// main window when a child/image window isn't key), `kAXPressAction` acts strictly on THIS window instance.
+    @discardableResult
+    static func pressCloseButton(of element: AXUIElement) -> Bool {
+        guard hasVisibleCloseButton(of: element) else { return false }
+        var closeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXCloseButtonAttribute as CFString, &closeRef) == .success,
+              let raw = closeRef,
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+            return false
+        }
+        let closeBtn = raw as! AXUIElement
         return AXUIElementPerformAction(closeBtn, kAXPressAction as CFString) == .success
+    }
+
+    struct WeChatWindowCloseDecision: Equatable {
+        /// Whether to dispatch `Esc` first so WeChat's C++ `PreviewController` runs its own close lifecycle.
+        let shouldTryEscFirst: Bool
+        /// Whether falling through to `AXCloseButton` / `⌘W` is strictly forbidden (prevents wedging WeChat's
+        /// singleton preview controller until WeChat restarts).
+        let forbidNativeClose: Bool
+    }
+
+    /// Locale-broad fallback matcher for WeChat Image/Video Preview window titles (including WeChat 4.2's "图片和视频").
+    static func isWeChatPreviewTitle(_ rawTitle: String) -> Bool {
+        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        let lower = trimmed.lowercased()
+        let exactMatches: Set<String> = [
+            "预览", "預覽",
+            "图片查看", "图片查看器", "图片和视频",
+            "圖片查看", "圖片查看器", "圖片和影片",
+            "preview", "image viewer", "photo viewer",
+            "photos & videos", "photos and videos",
+            "images & videos", "images and videos",
+            "media preview", "media viewer",
+        ]
+        if exactMatches.contains(lower) || exactMatches.contains(trimmed) {
+            return true
+        }
+        let hasImageWord = trimmed.contains("图片") || trimmed.contains("圖片") || lower.contains("image") || lower.contains("photo")
+        let hasViewerOrVideoWord = trimmed.contains("视频") || trimmed.contains("影片") || trimmed.contains("查看") || trimmed.contains("预览") || trimmed.contains("預覽") || lower.contains("video") || lower.contains("viewer") || lower.contains("preview")
+        return hasImageWord && hasViewerOrVideoWord
+    }
+
+    /// Returns `true` if `rawTitle` matches WeChat's main chat window title.
+    static func isWeChatMainWindowTitle(_ rawTitle: String) -> Bool {
+        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed == "微信" || trimmed.lowercased() == "wechat"
+    }
+
+    /// Pure decision policy for safely closing a window without wedging WeChat's singleton `PreviewController`:
+    /// - For ANY non-main window of `com.tencent.xinWeChat` (when a sibling window exists), ALWAYS try `Esc` first
+    ///   regardless of localized window title.
+    /// - If the non-main WeChat window is frameless (no visible close button), floating (`windowLayer > 0`), or
+    ///   matches a preview title (including empty title), strictly FORBID falling through to `AXCloseButton` or `⌘W`.
+    static func weChatCloseDecision(
+        bundleID: String?,
+        hasSibling: Bool,
+        windowLayer: Int,
+        hasVisibleCloseButton: Bool,
+        axTitle: String,
+        cgTitle: String
+    ) -> WeChatWindowCloseDecision {
+        guard bundleID == WindowCatalog.weChatBundleID, hasSibling else {
+            return WeChatWindowCloseDecision(shouldTryEscFirst: false, forbidNativeClose: false)
+        }
+        let effectiveTitle = !axTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? axTitle : cgTitle
+        let isMainWindow = windowLayer == 0 && hasVisibleCloseButton && isWeChatMainWindowTitle(effectiveTitle)
+        if isMainWindow {
+            return WeChatWindowCloseDecision(shouldTryEscFirst: false, forbidNativeClose: false)
+        }
+        let isPreviewLike = !hasVisibleCloseButton || windowLayer > 0 || isWeChatPreviewTitle(effectiveTitle)
+        return WeChatWindowCloseDecision(shouldTryEscFirst: true, forbidNativeClose: isPreviewLike)
+    }
+
+    /// Evaluates `weChatCloseDecision` for a live macOS window.
+    static func weChatCloseDecision(
+        windowID: CGWindowID,
+        pid: pid_t,
+        rawFrame: CGRect?,
+        windowLayer: Int,
+        hasSibling: Bool? = nil
+    ) -> WeChatWindowCloseDecision {
+        let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        guard bundleID == WindowCatalog.weChatBundleID else {
+            return WeChatWindowCloseDecision(shouldTryEscFirst: false, forbidNativeClose: false)
+        }
+        let sibling = hasSibling ?? hasOtherNormalOnScreenWindow(pid: pid, excluding: windowID)
+        guard sibling else {
+            return WeChatWindowCloseDecision(shouldTryEscFirst: false, forbidNativeClose: false)
+        }
+        let cgTitle = ((CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]])?.first?[kCGWindowName as String] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let matched = find(pid: pid, windowID: windowID, frame: rawFrame)
+        let axTitle = matched.flatMap { title(of: $0) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let visibleCloseBtn = matched.map { hasVisibleCloseButton(of: $0) } ?? false
+        return weChatCloseDecision(
+            bundleID: bundleID,
+            hasSibling: sibling,
+            windowLayer: windowLayer,
+            hasVisibleCloseButton: visibleCloseBtn,
+            axTitle: axTitle,
+            cgTitle: cgTitle
+        )
+    }
+
+    /// Activates `pid`, raises `windowID`, and polls up to ~90ms to verify `kAXFocusedWindowAttribute == windowID`.
+    static func activateAndFocusWindow(windowID: CGWindowID, pid: pid_t, rawFrame: CGRect?, windowLayer: Int) -> Bool {
+        let matched = find(pid: pid, windowID: windowID, frame: rawFrame)
+        let wasActive = NSRunningApplication(processIdentifier: pid)?.isActive ?? false
+        if !wasActive {
+            activateProcess(pid, windowID: windowID)
+        }
+        if let matched {
+            raise(matched)
+        }
+        for _ in 0..<6 {
+            let activeNow = NSRunningApplication(processIdentifier: pid)?.isActive ?? false
+            if activeNow && focusedWindowID(pid: pid) == windowID {
+                return true
+            }
+            usleep(15_000)
+        }
+        let activeNow = NSRunningApplication(processIdentifier: pid)?.isActive ?? false
+        return activeNow && focusedWindowID(pid: pid) == windowID
+    }
+
+    /// Dispatches a clean `Esc` key press to `pid` (via HID tap when active, or `postToPid` otherwise).
+    static func postEscapeKey(to pid: pid_t) {
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 53 /* Esc */, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: 53 /* Esc */, keyDown: false) else {
+            return
+        }
+        down.flags = []
+        up.flags = []
+        if NSRunningApplication(processIdentifier: pid)?.isActive == true {
+            down.post(tap: .cghidEventTap)
+            usleep(12_000)
+            up.post(tap: .cghidEventTap)
+        } else {
+            down.postToPid(pid)
+            usleep(12_000)
+            up.postToPid(pid)
+        }
+    }
+
+    /// Polls in 25ms increments until `windowID` leaves the screen, returning `true` if closed within `maxWaitMs`.
+    static func waitUntilWindowOffScreen(_ windowID: CGWindowID, maxWaitMs: Int) -> Bool {
+        let steps = max(1, maxWaitMs / 25)
+        for _ in 0..<steps {
+            usleep(25_000)
+            if !isWindowOnScreen(windowID) {
+                return true
+            }
+        }
+        return !isWindowOnScreen(windowID)
+    }
+
+    /// Unified, deterministic safe close pipeline shared by HoverBar 「关对端窗」, `⌘W` interception, and App Library `CLOSE_WINDOW`.
+    /// Never invokes `AXCloseButton` or `⌘W` on WeChat preview/frameless windows so `PreviewController` is never wedged.
+    static func closeWindowSafely(
+        windowID: CGWindowID,
+        pid: pid_t,
+        rawFrame: CGRect?,
+        windowLayer: Int,
+        sendCmdW: (() -> Void)? = nil,
+        onLog: ((String) -> Void)? = nil
+    ) {
+        guard windowID != 0, pid > 0 else { return }
+
+        if let matched = find(pid: pid, windowID: windowID, frame: rawFrame),
+           isFullScreen(matched) {
+            _ = setFullScreen(matched, false)
+            usleep(450_000)
+        }
+
+        let hasSibling = hasOtherNormalOnScreenWindow(pid: pid, excluding: windowID)
+        let weChatDecision = weChatCloseDecision(
+            windowID: windowID,
+            pid: pid,
+            rawFrame: rawFrame,
+            windowLayer: windowLayer,
+            hasSibling: hasSibling
+        )
+
+        // 1. For ANY non-main WeChat window, ALWAYS dispatch `Esc` first so WeChat's C++ `PreviewController`
+        //    runs its own close animation and resets its singleton state cleanly (independent of localized titles).
+        if weChatDecision.shouldTryEscFirst {
+            _ = activateAndFocusWindow(windowID: windowID, pid: pid, rawFrame: rawFrame, windowLayer: windowLayer)
+            postEscapeKey(to: pid)
+            if waitUntilWindowOffScreen(windowID, maxWaitMs: 250) {
+                onLog?(L10n.f("log.input_closed_preview_esc", windowID))
+                return
+            }
+            // Hard circuit-breaker: if this is a preview/frameless/floating WeChat window, NEVER fall through to
+            // `AXCloseButton` or `⌘W` (which tears down Cocoa NSWindow and wedges all future image opens until restart).
+            if weChatDecision.forbidNativeClose {
+                _ = activateAndFocusWindow(windowID: windowID, pid: pid, rawFrame: rawFrame, windowLayer: windowLayer)
+                postEscapeKey(to: pid)
+                _ = waitUntilWindowOffScreen(windowID, maxWaitMs: 175)
+                onLog?(L10n.f("log.input_closed_preview_safe", windowID))
+                return
+            }
+        }
+
+        // 2. Press the window's own visible Accessibility Close button (ignores hidden/zero-size Qt stub buttons).
+        if let matched = find(pid: pid, windowID: windowID, frame: rawFrame),
+           pressCloseButton(of: matched) {
+            if waitUntilWindowOffScreen(windowID, maxWaitMs: 100) {
+                onLog?(L10n.f("log.input_closed_win", windowID))
+                return
+            }
+        }
+
+        // 3. Focus this exact window and send `⌘W` only when focus is confirmed (or there is no sibling window).
+        let focusedOK = activateAndFocusWindow(windowID: windowID, pid: pid, rawFrame: rawFrame, windowLayer: windowLayer)
+        if focusedOK || !hasSibling {
+            if let sendCmdW {
+                sendCmdW()
+            } else if let down = CGEvent(keyboardEventSource: nil, virtualKey: 13 /* W */, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: nil, virtualKey: 13 /* W */, keyDown: false) {
+                down.flags = .maskCommand
+                up.flags = .maskCommand
+                down.post(tap: .cghidEventTap)
+                usleep(12_000)
+                up.post(tap: .cghidEventTap)
+            }
+            if waitUntilWindowOffScreen(windowID, maxWaitMs: 100) {
+                onLog?(L10n.f("log.input_closed_cmdw", windowID))
+                return
+            }
+        }
+
+        // 4. Safe fallback: send `Esc` (NEVER unfocused `⌘W`), which dismisses borderless viewers without touching main windows.
+        postEscapeKey(to: pid)
+        onLog?(L10n.f("log.input_closed_preview_safe", windowID))
     }
 
     /// Returns `true` if `windowID` is still visible on-screen (alpha > 0.01).

@@ -63,7 +63,7 @@ struct SecurityAndPermissionsView: View {
                             .toggleStyle(.checkbox)
                             .font(.system(size: 12.5))
 
-                        Toggle("允许远程终端（Shell / PTY，仅建议对信任设备开启）", isOn: $state.allowRemoteTerminal)
+                        Toggle("允许远程终端（已验证设备可打开本机 Shell）", isOn: $state.allowRemoteTerminal)
                             .toggleStyle(.checkbox)
                             .font(.system(size: 12.5))
 

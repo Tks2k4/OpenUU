@@ -141,10 +141,12 @@ final class RemotePeerSession: ObservableObject, Identifiable {
     )
 
     func openFileManager(initialPath: String = "") {
+        toolsStore.updateConnectionState(connected: phase.isConnected, statusMessage: statusMessage)
         toolsStore.presentFileManager(initialPath: initialPath)
     }
 
     func openRemoteTerminal(cwd: String = "") {
+        toolsStore.updateConnectionState(connected: phase.isConnected, statusMessage: statusMessage)
         toolsStore.presentTerminal(cwd: cwd)
     }
 
@@ -205,6 +207,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.statusMessage = L10n.translateCoreMessage(msg)
+                self.toolsStore.updateConnectionState(connected: self.phase.isConnected, statusMessage: self.statusMessage)
                 self.onStatusLog?("[\(self.alias)] \(L10n.translateCoreMessage(msg))")
                 if msg.hasPrefix("connected to host:") {
                     let rawName = msg
@@ -215,6 +218,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                     self.remoteHostName = rawName
                     self.connectingStartedAt = nil
                     self.phase = .connected
+                    self.toolsStore.updateConnectionState(connected: true, statusMessage: self.statusMessage)
                     self.audioPlayer.setMuted(self.isAudioMuted)
                     self.bridge.sendAudioControl(enabled: !self.isAudioMuted, muteHost: self.muteHostSpeakers)
                     self.bridge.sendStreamQuality(

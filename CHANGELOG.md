@@ -4,6 +4,44 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.13.0-exp.2] - 2026-12-21 (Beta Pre-release)
+
+### English
+
+**Major macOS UX overhaul for Remote Terminal (`SwiftTerm`) & File Manager (Finder-grade), default-enabled Files & Terminal, headless one-click entry points, and macOS WeChat 4.2 preview window close safety.**
+
+#### 1. Remote Files & Remote Terminal Enabled by Default
+- **Zero-friction default policy.** Both `allow_remote_files` and `allow_remote_terminal` now default to **enabled** on Hosts (with a one-time config migration for `v0.13.0-exp.1` profiles). Users can still disable either toggle anytime in **Security & Permissions**.
+
+#### 2. Real Interactive macOS Terminal (`SwiftTerm`)
+- **True VT100 / xterm-256color PTY rendering.** Replaced the basic text input box with `SwiftTerm` (`NSViewRepresentable`), feeding raw UTF-8/ANSI byte streams directly for full `vim`, `htop`, `tmux`, `less`, Tab completion, arrow-key history, `Ctrl+C`/`Ctrl+D`, and live debounced `TermResize` (`cols × rows`).
+- **Status bar & drag-to-upload.** Added live link mode + RTT + terminal geometry status strip (`● P2P / 局域网 / 中继 · cols×rows · UTF-8`), `⌘+`/`⌘-` font zoom, `⌘K` clear, drag-local-files-to-upload into current `cwd`, and one-click jump to File Manager.
+
+#### 3. Finder-Grade macOS File Manager & One-Click Headless Entry Points
+- **Finder-style layout.** Rebuilt with `NavigationSplitView` + sortable multi-select `Table`, interactive clickable breadcrumb path bar (`⌘L` to edit/paste path), full right-click context menu (open, Quick Look preview, download to… / Downloads, batch download, rename, copy path, open terminal here, permanent delete), Safari-style toolbar transfer popover, and drag-and-drop upload onto any folder row.
+- **Entry points everywhere + headless direct connect.** Added **Files** (`📁`) and **Terminal** (`>_`) buttons directly on **Device List cards** (both connected and disconnected — clicking on a disconnected device automatically establishes a headless control-only session without video streaming!) and on the **bottom connected-apps drawer**.
+
+#### 4. macOS WeChat 4.2 Preview Window Close Safety
+- **Safe close policy for WeChat preview/floating windows.** Any non-main WeChat window now tries `Esc` first regardless of localized title, and preview / frameless / floating windows (`图片和视频`) strictly forbid falling through to `AXCloseButton` or `⌘W`, preventing accidental closure of the main WeChat window; rejected hidden/zero-size AppKit stub close buttons in `AXWindowLookup`.
+
+### 简体中文
+
+**macOS 远程终端（`SwiftTerm` 真终端）与文件管理（Finder 级体验）交互重构、文件与终端默认开启、设备列表/抽屉一键无头直连入口，以及 macOS 微信 4.2 图片视频预览窗关窗安全修复。**
+
+#### 1. 默认开启远程文件管理与远程终端
+- **开箱即用。** 被控端 `允许远程文件管理` 与 `允许远程终端` 均改为**默认开启**（含对 `v0.13.0-exp.1` 老配置的一次性自动迁移），如需关闭仍可在「安全与权限」中随时取消勾选。
+
+#### 2. macOS 远程终端升级为 `SwiftTerm` 真 PTY 终端
+- **完整 ANSI/VT100 原生交互。** 移除旧版底部文本输入框，正式接入 `SwiftTerm`，原始字节流直通渲染，完整支持 256 色、`vim`、`htop`、`tmux`、Tab 补全、方向键翻历史、`Ctrl+C`/`Ctrl+D`，并自动 50ms 防抖同步窗口 `TermResize`。
+- **状态栏与联动。** 底部常驻链路状态 + 延迟 + 实时行列尺寸（`● 局域网/P2P/中继 · cols×rows · UTF-8`），支持 `⌘+`/`⌘-` 字号缩放、`⌘K` 清屏、拖拽本地文件直接上传到当前终端目录，以及一键切到文件管理。
+
+#### 3. Finder 级 macOS 文件管理 + 全场景一键无头直连入口
+- **Finder 风格重构。** 改为 `NavigationSplitView` + 可排序多选 `Table`、可点击面包屑路径栏（双击或 `⌘L` 编辑路径）、完整右键菜单（打开、快速预览、下载到…/下载文件夹、多选批量下载、重命名、复制路径、在此开终端、永久删除）、Safari 风格顶部传输进度 Popover、支持拖入指定文件夹上传。
+- **入口随手可得 + 无头直连。** 在**「设备列表」卡片**（无论是否已连接，均可直接点 `📁` / `>_` 按钮无头直连，不拉视频流、立刻弹出窗口显示连接进度）以及**底部已连接应用抽屉**顶栏同步加入「文件」与「终端」入口。
+
+#### 4. macOS 微信 4.2「图片和视频」预览窗关窗防误关修复
+- **独立关窗安全策略。** 非主窗口的微信子窗统一优先发送 `Esc` 关闭；针对「图片和视频」等预览/无边框/悬浮窗严格禁止回退触发 `AXCloseButton` 或 `⌘W`，避免误关微信主窗口，同时在 `AXWindowLookup` 中过滤隐藏/零尺寸的 AppKit 占位关闭按钮。
+
 ## [v0.13.0-exp.1] - 2026-12-21 (Beta Pre-release)
 
 ### English

@@ -148,7 +148,7 @@ final class AppState: ObservableObject {
             }
         }
     }
-    @Published var allowRemoteTerminal: Bool = false {
+    @Published var allowRemoteTerminal: Bool = true {
         didSet {
             if !isSyncingRequirePinFromCore && allowRemoteTerminal != oldValue {
                 hostBridge.setRemoteToolPolicy(allowFiles: allowRemoteFiles, allowTerminal: allowRemoteTerminal, filesRoot: remoteFilesRoot)
@@ -1110,6 +1110,24 @@ final class AppState: ObservableObject {
     }
 
     /// Connect to a saved device from the Device Book WITHOUT disconnecting any other active remote Macs!
+    func openDeviceFiles(_ device: ManagedRemoteDevice) {
+        if let existing = sessions[device.id], existing.phase.isConnected || existing.phase.isConnecting {
+            existing.openFileManager()
+            return
+        }
+        connectDevice(device, autoOpenDesktop: false)
+        sessions[device.id]?.openFileManager()
+    }
+
+    func openDeviceTerminal(_ device: ManagedRemoteDevice) {
+        if let existing = sessions[device.id], existing.phase.isConnected || existing.phase.isConnecting {
+            existing.openRemoteTerminal()
+            return
+        }
+        connectDevice(device, autoOpenDesktop: false)
+        sessions[device.id]?.openRemoteTerminal()
+    }
+
     func connectDevice(_ device: ManagedRemoteDevice, autoOpenDesktop: Bool = false) {
         let savedPW = device.savedPassword.trimmingCharacters(in: .whitespacesAndNewlines)
         if savedPW.isEmpty {
@@ -1503,12 +1521,12 @@ final class AppState: ObservableObject {
         }
         if requirePinAlways != snap.require_pin_always
             || allowRemoteFiles != (snap.allow_remote_files ?? true)
-            || allowRemoteTerminal != (snap.allow_remote_terminal ?? false)
+            || allowRemoteTerminal != (snap.allow_remote_terminal ?? true)
             || remoteFilesRoot != (snap.remote_files_root ?? "") {
             isSyncingRequirePinFromCore = true
             requirePinAlways = snap.require_pin_always
             allowRemoteFiles = snap.allow_remote_files ?? true
-            allowRemoteTerminal = snap.allow_remote_terminal ?? false
+            allowRemoteTerminal = snap.allow_remote_terminal ?? true
             remoteFilesRoot = snap.remote_files_root ?? ""
             isSyncingRequirePinFromCore = false
         }

@@ -14,6 +14,9 @@ let package = Package(
     products: [
         .executable(name: "OpenUUApp", targets: ["OpenUUApp"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", from: "1.2.0")
+    ],
     targets: [
         .systemLibrary(
             name: "COpenUUCore",
@@ -21,7 +24,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "OpenUUApp",
-            dependencies: ["COpenUUCore"],
+            dependencies: [
+                "COpenUUCore",
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
+            ],
             path: "Sources/OpenUUApp",
             linkerSettings: [
                 .unsafeFlags(["-L\(coreDir)", "-lopenuu_core"]),
