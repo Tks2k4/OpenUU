@@ -40,6 +40,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, ActiveSessionQuickCardRefs> _activeSessionCards = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ManagedDeviceCardRefs> _managedDeviceCards = new(StringComparer.Ordinal);
     public bool AllowTrueClose { get; set; }
+    public bool IsClosed { get; private set; }
 
     private sealed class ActiveSessionQuickCardRefs
     {
@@ -162,7 +163,11 @@ public partial class MainWindow : Window
         };
 
         Closing += OnMainWindowClosing;
-        Closed += (_, _) => L10n.LanguageChanged -= OnLanguageChanged;
+        Closed += (_, _) =>
+        {
+            IsClosed = true;
+            L10n.LanguageChanged -= OnLanguageChanged;
+        };
 
         L10n.LanguageChanged += OnLanguageChanged;
         _state.PropertyChanged += (_, _) => Dispatcher.BeginInvoke(SyncAllFromState);
@@ -232,13 +237,24 @@ public partial class MainWindow : Window
 
     private void OnMainWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        // When Host mode or remote proxy windows are active and user clicks X on MainWindow,
-        // hide to System Tray so ongoing remote control streams never drop accidentally!
-        if (!AllowTrueClose && _state.IsAnyActive)
+        if (AllowTrueClose) return;
+
+        // Hide to System Tray when user enabled MinimizeToTrayOnClose, or while Host/Client
+        // sessions are active and the tray icon is visible so remote streams never drop accidentally.
+        if (_state.ShowTrayIcon && (_state.MinimizeToTrayOnClose || _state.IsAnyActive))
         {
             e.Cancel = true;
             Hide();
             _state.StatusLog = L10n.T("tray.minimized_log");
+            return;
+        }
+
+        // If the tray icon is hidden while sessions are active, minimize to taskbar instead of
+        // hiding (which would trap the app in the background) or dropping active connections.
+        if (_state.IsAnyActive)
+        {
+            e.Cancel = true;
+            WindowState = WindowState.Minimized;
         }
     }
 
@@ -480,6 +496,8 @@ public partial class MainWindow : Window
             LaunchAtStartupCheck.IsEnabled = !svcBusy;
             AutoStartHostCheck.IsChecked = _state.AutoStartHostOnLaunch;
             AutoStartHostCheck.IsEnabled = !svcBusy;
+            ShowTrayIconCheck.IsChecked = _state.ShowTrayIcon;
+            MinimizeToTrayCheck.IsChecked = _state.MinimizeToTrayOnClose;
 
             RebuildTrustedPeersCard();
 
@@ -2322,6 +2340,18 @@ public partial class MainWindow : Window
     {
         if (_syncingUi || !IsInitialized) return;
         _state.AutoStartHostOnLaunch = AutoStartHostCheck.IsChecked == true;
+    }
+
+    private void ShowTrayIconCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_syncingUi || !IsInitialized) return;
+        _state.ShowTrayIcon = ShowTrayIconCheck.IsChecked == true;
+    }
+
+    private void MinimizeToTrayCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_syncingUi || !IsInitialized) return;
+        _state.MinimizeToTrayOnClose = MinimizeToTrayCheck.IsChecked == true;
     }
 
     private void WanFormField_Changed(object sender, TextChangedEventArgs e)

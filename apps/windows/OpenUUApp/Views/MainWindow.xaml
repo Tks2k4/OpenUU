@@ -1407,6 +1407,29 @@
                                           FontSize="12.5"
                                           Checked="AutoStartHostCheck_Changed"
                                           Unchecked="AutoStartHostCheck_Changed" />
+
+                                <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,12,0,12" />
+
+                                <CheckBox x:Name="ShowTrayIconCheck"
+                                          Style="{StaticResource ModernToggleSwitchStyle}"
+                                          Content="{DynamicResource L_sec_show_tray_icon}"
+                                          Margin="0,0,0,10"
+                                          FontSize="12.5"
+                                          Checked="ShowTrayIconCheck_Changed"
+                                          Unchecked="ShowTrayIconCheck_Changed" />
+
+                                <CheckBox x:Name="MinimizeToTrayCheck"
+                                          Style="{StaticResource ModernToggleSwitchStyle}"
+                                          Content="{DynamicResource L_sec_minimize_to_tray}"
+                                          FontSize="12.5"
+                                          Checked="MinimizeToTrayCheck_Changed"
+                                          Unchecked="MinimizeToTrayCheck_Changed" />
+
+                                <TextBlock Text="{DynamicResource L_sec_tray_hint}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,8,0,0"
+                                           FontSize="11.5"
+                                           Foreground="{StaticResource TextSecondary}" />
                             </StackPanel>
                         </Border>
 

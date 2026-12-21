@@ -42,6 +42,8 @@ public sealed class UserPrefsModel
     public string SkippedUpdateVersion { get; set; } = "";
     public string AppLanguage { get; set; } = "system";
     public bool? AutoStartHostOnLaunch { get; set; } = null;
+    public bool ShowTrayIcon { get; set; } = true;
+    public bool MinimizeToTrayOnClose { get; set; } = false;
     public List<string> ReadAnnouncementIds { get; set; } = new();
 }
 
@@ -528,6 +530,56 @@ public sealed class AppState : ObservableBase, IDisposable
         }
     }
 
+    private bool _showTrayIcon = true;
+    public bool ShowTrayIcon
+    {
+        get => _showTrayIcon;
+        set
+        {
+            bool changed = false;
+            if (!value && _minimizeToTrayOnClose)
+            {
+                if (SetField(ref _minimizeToTrayOnClose, false, nameof(MinimizeToTrayOnClose)))
+                {
+                    _prefs.MinimizeToTrayOnClose = false;
+                    changed = true;
+                }
+            }
+            if (SetField(ref _showTrayIcon, value))
+            {
+                _prefs.ShowTrayIcon = value;
+                changed = true;
+            }
+            if (changed)
+                SavePrefs();
+        }
+    }
+
+    private bool _minimizeToTrayOnClose;
+    public bool MinimizeToTrayOnClose
+    {
+        get => _minimizeToTrayOnClose;
+        set
+        {
+            bool changed = false;
+            if (value && !_showTrayIcon)
+            {
+                if (SetField(ref _showTrayIcon, true, nameof(ShowTrayIcon)))
+                {
+                    _prefs.ShowTrayIcon = true;
+                    changed = true;
+                }
+            }
+            if (SetField(ref _minimizeToTrayOnClose, value))
+            {
+                _prefs.MinimizeToTrayOnClose = value;
+                changed = true;
+            }
+            if (changed)
+                SavePrefs();
+        }
+    }
+
     private bool _suppressServicePush;
     private bool _servicePollInFlight;
     private bool _serviceInitialSyncDone;
@@ -833,6 +885,9 @@ public sealed class AppState : ObservableBase, IDisposable
         _captureScheme = string.IsNullOrWhiteSpace(_prefs.CaptureScheme) ? "main" : _prefs.CaptureScheme;
         _suppressAntiFraudWarning = _prefs.SuppressAntiFraudWarning;
         _autoStartHostOnLaunch = _prefs.AutoStartHostOnLaunch ?? false;
+        _minimizeToTrayOnClose = _prefs.MinimizeToTrayOnClose;
+        _showTrayIcon = _prefs.ShowTrayIcon || _minimizeToTrayOnClose;
+        _prefs.ShowTrayIcon = _showTrayIcon;
         Updater.Policy = UpdateCheckPolicyExtensions.FromCode(_prefs.UpdatePolicy);
         Updater.Channel = UpdateChannelExtensions.FromCode(_prefs.UpdateChannel);
         Updater.LastCheckEpochSeconds = _prefs.LastUpdateCheckEpoch;

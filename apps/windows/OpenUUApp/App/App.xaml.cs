@@ -25,6 +25,7 @@ public partial class OpenUUApplication : System.Windows.Application
     private EventWaitHandle? _activateEvent;
     private EventWaitHandle? _takeoverExitEvent;
     private CancellationTokenSource? _ipcCts;
+    private bool _isShuttingDown;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -77,9 +78,11 @@ public partial class OpenUUApplication : System.Windows.Application
         {
             _state = new AppState(configDir);
             _mainWindow = new MainWindow(_state);
+            _mainWindow.Closed += OnMainWindowClosed;
             MainWindow = _mainWindow;
 
             SetupSystemTrayIcon();
+            _state.PropertyChanged += OnAppStatePropertyChanged;
             L10n.LanguageChanged += OnAppLanguageChanged;
             _mainWindow.Show();
         }
@@ -412,7 +415,7 @@ public partial class OpenUUApplication : System.Windows.Application
             {
                 Icon = winIcon ?? SystemIcons.Application,
                 Text = L10n.T("tray.tooltip"),
-                Visible = true,
+                Visible = _state?.ShowTrayIcon ?? true,
                 ContextMenuStrip = BuildTrayContextMenu()
             };
             _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(ShowMainWindow);
@@ -424,9 +427,47 @@ public partial class OpenUUApplication : System.Windows.Application
         }
     }
 
+    private void OnAppStatePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AppState.ShowTrayIcon))
+            Dispatcher.BeginInvoke(SyncTrayIconVisibility);
+    }
+
+    private void SyncTrayIconVisibility()
+    {
+        if (_isShuttingDown || _state == null) return;
+        bool shouldShow = _state.ShowTrayIcon;
+        if (_trayIcon != null)
+        {
+            try { _trayIcon.Visible = shouldShow; } catch { }
+        }
+        else if (shouldShow)
+        {
+            SetupSystemTrayIcon();
+        }
+        if (!shouldShow && _mainWindow != null && !_mainWindow.IsClosed && !_mainWindow.IsVisible)
+            ShowMainWindow();
+    }
+
+    private void OnMainWindowClosed(object? sender, EventArgs e)
+    {
+        if (sender is MainWindow mw)
+            mw.Closed -= OnMainWindowClosed;
+        if (ReferenceEquals(_mainWindow, sender))
+            _mainWindow = null;
+        if (!_isShuttingDown)
+            ShutdownCleanly();
+    }
+
     private void ShowMainWindow()
     {
-        if (_mainWindow == null) return;
+        if (_isShuttingDown || _state == null) return;
+        if (_mainWindow == null || _mainWindow.IsClosed)
+        {
+            _mainWindow = new MainWindow(_state);
+            _mainWindow.Closed += OnMainWindowClosed;
+            MainWindow = _mainWindow;
+        }
         if (!_mainWindow.IsVisible)
             _mainWindow.Show();
         if (_mainWindow.WindowState == WindowState.Minimized)
@@ -436,7 +477,11 @@ public partial class OpenUUApplication : System.Windows.Application
 
     public void ShutdownCleanly()
     {
+        if (_isShuttingDown) return;
+        _isShuttingDown = true;
         L10n.LanguageChanged -= OnAppLanguageChanged;
+        if (_state != null)
+            _state.PropertyChanged -= OnAppStatePropertyChanged;
         DisposeIpcListeners();
         if (_trayIcon != null)
         {
@@ -446,9 +491,16 @@ public partial class OpenUUApplication : System.Windows.Application
         }
         if (_mainWindow != null)
         {
-            _mainWindow.AllowTrueClose = true;
-            try { _mainWindow.Close(); } catch { }
+            var window = _mainWindow;
             _mainWindow = null;
+            window.Closed -= OnMainWindowClosed;
+            window.AllowTrueClose = true;
+            try
+            {
+                if (!window.IsClosed)
+                    window.Close();
+            }
+            catch { }
         }
         _state?.Dispose();
         _state = null;
@@ -457,6 +509,10 @@ public partial class OpenUUApplication : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _isShuttingDown = true;
+        L10n.LanguageChanged -= OnAppLanguageChanged;
+        if (_state != null)
+            _state.PropertyChanged -= OnAppStatePropertyChanged;
         DisposeIpcListeners();
         if (_trayIcon != null)
         {
@@ -465,6 +521,7 @@ public partial class OpenUUApplication : System.Windows.Application
             _trayIcon = null;
         }
         _state?.Dispose();
+        _state = null;
         base.OnExit(e);
     }
 
