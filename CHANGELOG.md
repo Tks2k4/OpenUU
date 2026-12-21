@@ -4,6 +4,26 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.12.5-exp.2] - 2026-12-20 (Beta / Pre-release)
+
+### English
+
+- **Opt-in passwordless trust, always-require-PIN policy & one-time password prompt ([#76](https://github.com/onekb/OpenUU/issues/76), [#85](https://github.com/onekb/OpenUU/issues/85)).** Made passwordless device trust opt-in and added an **Always require access password (PIN)** host security policy across `openuu-core`, macOS, Windows, and Linux; added a one-time password prompt when connecting to saved devices that do not store a password.
+- **QUIC congestion control reverted from experimental BBR to Cubic ([#92](https://github.com/onekb/OpenUU/issues/92)).** Reverted `openuu-core` QUIC transport congestion control to Cubic to avoid throughput instability observed on some networks under experimental BBR.
+- **Titlebar double-click maximize/restore & invert remote scroll ([#72](https://github.com/onekb/OpenUU/issues/72)).** Double-clicking the titlebar capsule on macOS and Windows proxy windows now toggles maximize/restore; added an **Invert remote scroll direction** preference on macOS and Windows.
+- **Windows tray, Snug restore, scroll cursor & single-window capture fixes ([#71](https://github.com/onekb/OpenUU/issues/71), [#80](https://github.com/onekb/OpenUU/issues/80)).** Fixed a tray restore crash after idle window close and added tray settings; reliably restored Snug-fitted windows and refreshed custom-chrome frames; stabilized Windows Host scroll cursor restoration and prevented transient `PrintWindow` busy spikes from falling back to screen-space `BitBlt` and leaking overlapping desktop widgets into single-window capture.
+- **Android enhanced-mode audio forwarding, privileged text input & mobile Spacebar fix ([#82](https://github.com/onekb/OpenUU/issues/82)).** Added enhanced-mode audio forwarding and improved AAC capture quality on Android Host; added privileged `OpenUUPrivServer` text injection with accessibility fallback and automatic soft-keyboard suppression during active remote sessions; fixed hardware keyboard Spacebar input on iOS and Android controllers.
+- **Linux VA-API/NVENC pixel format matching, rolling host log & GTK4 layout fix ([#81](https://github.com/onekb/OpenUU/issues/81), [#83](https://github.com/onekb/OpenUU/issues/83), [#84](https://github.com/onekb/OpenUU/issues/84)).** Matched VA-API/NVENC pixel formats with automatic software encoder fallback and teardown backoff; added a rolling host log file under the Linux config directory; prevented long `openuu://` connection tickets from stretching GTK4 windows.
+
+### 简体中文
+
+- **免密信任改为显式开启、新增强制验证访问密码策略与一次性密码弹窗（[#76](https://github.com/onekb/OpenUU/issues/76)、[#85](https://github.com/onekb/OpenUU/issues/85)）。** 在 `openuu-core` 及 macOS、Windows、Linux 中将设备免密信任改为需主动勾选，并新增被控端「始终要求输入访问密码」安全策略；连接未保存密码的设备时自动弹出一次性密码输入框。
+- **QUIC 拥塞控制由实验性 BBR 回退至 Cubic（[#92](https://github.com/onekb/OpenUU/issues/92)）。** 将 `openuu-core` QUIC 传输拥塞控制回退至 Cubic，提升不同网络环境下的推流稳定性。
+- **代理窗口双击标题栏最大化/还原与反转远控滚轮方向（[#72](https://github.com/onekb/OpenUU/issues/72)）。** 支持在 macOS 与 Windows 代理窗口中双击标题栏胶囊切换最大化/还原；macOS 与 Windows 控制端新增「反转远控滚轮方向」设置。
+- **Windows 托盘恢复、Snug 窗口还原、滚轮光标与单窗采集防穿帮修复（[#71](https://github.com/onekb/OpenUU/issues/71)、[#80](https://github.com/onekb/OpenUU/issues/80)）。** 修复闲置关闭主窗后从托盘恢复崩溃的问题并新增托盘行为设置；修复 Snug 贴合窗口还原及自绘边框刷新问题；优化 Windows 被控端滚轮光标恢复稳定性，并避免 `PrintWindow` 短暂繁忙时误回退到桌面 `BitBlt` 导致悬浮小组件穿帮进单窗画面。
+- **Android 增强模式音频转发、特权文本注入与移动端空格键修复（[#82](https://github.com/onekb/OpenUU/issues/82)）。** Android 增强模式新增音频转发并优化 AAC 采集音质；`OpenUUPrivServer` 新增特权文本注入（失败自动回退无障碍输入）并在远控连接期间自动隐藏被控端软键盘；修复 iOS 与 Android 外接键盘空格键输入问题。
+- **Linux 硬编像素格式匹配、滚动日志文件与 GTK4 布局修复（[#81](https://github.com/onekb/OpenUU/issues/81)、[#83](https://github.com/onekb/OpenUU/issues/83)、[#84](https://github.com/onekb/OpenUU/issues/84)）。** 修复 Linux VA-API/NVENC 编码器像素格式匹配，补充自动编码器回退与销毁退避；在配置目录下新增被控端滚动日志文件；修复过长 `openuu://` 票据撑宽 GTK4 窗口的问题。
+
 ## [v0.12.5-exp.1] - 2026-12-20 (Beta / Pre-release)
 
 ### English
