@@ -193,6 +193,7 @@ let l10nStrings_de: [String: String] = [
     "settings.clipboard_sync": "Zwei-Wege-Zwischenablage über alle Hosts (Text, Bilder & Dateien)",
     "settings.notif_sync": "Remote-Benachrichtigungen und lokale Dock-Badges synchronisieren",
     "settings.silent_click": "Stiller Klick (nicht störend)",
+    "settings.invert_remote_scroll": "Remote-Scrollrichtung umkehren (bei natürlichem Scrollen oder invertiertem Mausrad)",
     "settings.hover_cursor": "Remote-Cursor synchronisieren",
     "settings.prevent_sleep": "Ruhezustand des Displays verhindern",
     "settings.startup_group": "Autostart & Auto-Host",

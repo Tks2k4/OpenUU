@@ -300,6 +300,8 @@ struct GeneralSettingsView: View {
                             .toggleStyle(.checkbox)
                         Toggle(L10n.t("settings.notif_sync"), isOn: $state.notificationSyncEnabled)
                             .toggleStyle(.checkbox)
+                        Toggle(L10n.t("settings.invert_remote_scroll"), isOn: $state.invertRemoteScroll)
+                            .toggleStyle(.checkbox)
                         HStack(spacing: 24) {
                             Toggle(L10n.t("settings.silent_click"), isOn: $state.silentClickMode)
                                 .toggleStyle(.checkbox)

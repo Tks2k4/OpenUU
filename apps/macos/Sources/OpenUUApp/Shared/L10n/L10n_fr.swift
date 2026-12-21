@@ -193,6 +193,7 @@ let l10nStrings_fr: [String: String] = [
     "settings.clipboard_sync": "Synchronisation bidirectionnelle du presse-papiers (texte, images et fichiers)",
     "settings.notif_sync": "Synchroniser les bannières de notifications et pastilles Dock locales",
     "settings.silent_click": "Clic silencieux (non intrusif)",
+    "settings.invert_remote_scroll": "Inverser le sens de défilement distant (utile si le défilement naturel ou inversé est activé)",
     "settings.hover_cursor": "Synchroniser le curseur distant",
     "settings.prevent_sleep": "Empêcher la veille de l'écran",
     "settings.startup_group": "Démarrage automatique et hôte",

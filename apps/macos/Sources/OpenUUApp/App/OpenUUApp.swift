@@ -83,6 +83,7 @@ final class AppState: ObservableObject {
         static let targetFPS = "openuu.host.targetFPS"
         static let defaultQuality = "openuu.client.defaultQualityMode"
         static let debugHUD = "openuu.client.showDebugHUD"
+        static let invertRemoteScroll = "openuu.client.invertRemoteScroll"
         static let remoteAudioSync = "openuu.host.remoteAudioSync"
         static let muteHostAudio = "openuu.host.muteHostAudio"
         static let suppressAntiFraudWarning = "openuu.host.suppressAntiFraudWarning"
@@ -205,6 +206,14 @@ final class AppState: ObservableObject {
             for sess in sessions.values {
                 sess.showDebugHUD = showDebugHUD
         sess.qualityMode = defaultQualityMode
+            }
+        }
+    }
+    @Published var invertRemoteScroll: Bool = UserDefaults.standard.object(forKey: PrefKey.invertRemoteScroll) as? Bool ?? false {
+        didSet {
+            UserDefaults.standard.set(invertRemoteScroll, forKey: PrefKey.invertRemoteScroll)
+            for sess in sessions.values {
+                sess.bridge.invertRemoteScroll = invertRemoteScroll
             }
         }
     }
@@ -1313,6 +1322,7 @@ final class AppState: ObservableObject {
         )
         sess.showDebugHUD = showDebugHUD
         sess.qualityMode = defaultQualityMode
+        sess.bridge.invertRemoteScroll = invertRemoteScroll
         sess.onStateMutated = { [weak self] in
             guard let self else { return }
             self.reconcileClipboardSyncState()

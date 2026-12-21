@@ -124,6 +124,7 @@ public partial class ProxyWindow : Window
     public bool IsFloatingPopover { get; private set; }
     public bool IsOverlayPreview { get; private set; }
     public bool MapCtrlToMacCommand { get; set; } = true;
+    public bool InvertRemoteScroll { get; set; } = false;
     public System.Windows.Size RemoteLogicalSize { get; private set; } = new(960, 640);
     public VideoStreamTelemetry? LatestTelemetry => _lastTelemetry;
 
@@ -1147,11 +1148,12 @@ public partial class ProxyWindow : Window
         uint mods = KeyCodeMapper.BuildClientModifiers(Keyboard.Modifiers, MapCtrlToMacCommand);
 
         // Accumulate sub-notch wheel deltas so smooth wheels / precision pads (Delta < 20) are not rounded to 0 on macOS Host.
+        int effectiveDelta = InvertRemoteScroll ? -e.Delta : e.Delta;
         long now = Environment.TickCount64;
-        if (now - _lastWheelMs > 500 || (_wheelLineRemainder != 0 && Math.Sign(e.Delta) != Math.Sign(_wheelLineRemainder)))
+        if (now - _lastWheelMs > 500 || (_wheelLineRemainder != 0 && Math.Sign(effectiveDelta) != Math.Sign(_wheelLineRemainder)))
             _wheelLineRemainder = 0;
         _lastWheelMs = now;
-        _wheelLineRemainder += e.Delta / 120.0 * 3.0;
+        _wheelLineRemainder += effectiveDelta / 120.0 * 3.0;
         int lines = (int)Math.Truncate(_wheelLineRemainder);
         _wheelLineRemainder -= lines;
         if (lines == 0)

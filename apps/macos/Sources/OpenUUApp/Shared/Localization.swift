@@ -1071,6 +1071,7 @@ enum L10n {
             en: "Sync remote notification banners and local Dock unread badges"
         ),
         "settings.silent_click": Entry(zhHans: "静默点击模式（后台注入不抢物理鼠标）", zhHant: "靜默點擊模式（背景注入不搶實體滑鼠）", en: "Silent click (non-intrusive)"),
+        "settings.invert_remote_scroll": Entry(zhHans: "反转远控滚轮方向（系统开启自然滚动/鼠标滚轮反转或跨系统滚动方向相反时开启）", zhHant: "反轉遠控滾輪方向（系統開啟自然捲動/滑鼠滾輪反轉或跨系統捲動方向相反時開啟）", en: "Invert remote scroll direction (useful when natural scrolling or reversed mouse wheel is enabled)"),
         "settings.hover_cursor": Entry(zhHans: "同步远端光标形状", zhHant: "同步遠端游標形狀", en: "Sync remote cursor"),
         "settings.prevent_sleep": Entry(zhHans: "共享期间阻止被控端息屏", zhHant: "共享期間防止被控端休眠", en: "Prevent display sleep"),
         "ts.liveOnly": Entry(zhHans: "仅用 Tailscale 时，请先连接目标设备再运行实时诊断。", zhHant: "僅用 Tailscale 時，請先連線到目標裝置再執行即時診斷。", en: "In Tailscale-only mode, connect to the device first to run live diagnostics."),

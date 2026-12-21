@@ -52,6 +52,8 @@ class PrivDaemonClient(
         dy: Float,
         isContinuous: Boolean
     ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    private val onFallbackKey: (keyCode: Int, isDown: Boolean, modifiers: Int) -> Unit = { _, _, _ -> },
+    private val onFallbackText: (text: String) -> Unit = {},
     private val onScreenPowerChanged: (active: Boolean, ok: Boolean) -> Unit = { _, _ -> },
     private val onAudioFrame: (
         codec: Int,
@@ -371,6 +373,14 @@ class PrivDaemonClient(
         }
     )
 
+    fun sendText(windowId: Int, text: String): Boolean = sendCmd(
+        JSONObject().apply {
+            put("cmd", "text")
+            put("window_id", windowId.toLong() and 0xFFFF_FFFFL)
+            put("text", text)
+        }
+    )
+
     fun setPhysicalScreenOff(screenOff: Boolean): Boolean = sendCmd(
         JSONObject().apply {
             put("cmd", "set_screen_off")
@@ -526,6 +536,19 @@ class PrivDaemonClient(
                     obj.optDouble("dy", 0.0).toFloat(),
                     obj.optBoolean("continuous", true)
                 )
+            }
+            "fallback_key" -> {
+                onFallbackKey(
+                    obj.optInt("key_code", 0),
+                    obj.optBoolean("is_down", true),
+                    obj.optInt("mods", 0)
+                )
+            }
+            "fallback_text" -> {
+                val txt = obj.optString("text", "")
+                if (txt.isNotEmpty()) {
+                    onFallbackText(txt)
+                }
             }
             "screen_power" -> {
                 onScreenPowerChanged(

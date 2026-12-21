@@ -161,6 +161,7 @@ internal static class L10nStrings_de
         ["sec.clipboard_sync"] = "Zwei-Wege-Zwischenablage (Text, Bilder & Dateien automatisch synchronisieren)",
         ["sec.notif_sync"] = "Remote-Benachrichtigungen und Taskleisten-Badges synchronisieren",
         ["sec.map_ctrl_cmd"] = "Strg-Kürzel bei macOS-Steuerung auf Mac-Command (⌘) abbilden",
+        ["sec.invert_remote_scroll"] = "Remote-Scrollrichtung umkehren (bei natürlichem Scrollen oder invertiertem Mausrad)",
         ["sec.silent_click"] = "Stiller Klick-Modus (Host-Cursor nach Klick zurücksetzen)",
         ["sec.hover_cursor"] = "Remote-Cursorform synchronisieren",
         ["sec.prevent_sleep"] = "Ruhezustand im Host-Modus verhindern",

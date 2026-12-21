@@ -161,6 +161,7 @@ internal static class L10nStrings_ko
         ["sec.clipboard_sync"] = "양방향 클립보드 동기화 (호스트 간 텍스트, 이미지 및 파일 자동 동기화)",
         ["sec.notif_sync"] = "원격 알림 배너 및 작업 표시줄 읽지 않은 배지 개수 동기화",
         ["sec.map_ctrl_cmd"] = "macOS 제어 시 Ctrl 단축키를 Mac Command (⌘) 키로 자동 매핑",
+        ["sec.invert_remote_scroll"] = "원격 스크롤 방향 반전 (자연스러운 스크롤 또는 휠 반전 사용 시)",
         ["sec.silent_click"] = "무음 클릭 모드 (클릭 후 호스트 커서 위치 복원)",
         ["sec.hover_cursor"] = "원격 커서 모양 동기화",
         ["sec.prevent_sleep"] = "호스팅 중 절전 모드 방지",

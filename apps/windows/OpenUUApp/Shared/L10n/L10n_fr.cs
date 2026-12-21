@@ -161,6 +161,7 @@ internal static class L10nStrings_fr
         ["sec.clipboard_sync"] = "Presse-papiers bidirectionnel (synchronise texte, images et fichiers entre hôtes)",
         ["sec.notif_sync"] = "Synchroniser les bannières de notification et pastilles de la barre des tâches",
         ["sec.map_ctrl_cmd"] = "Convertir les raccourcis Ctrl en Command (⌘) lors du contrôle d'un Mac",
+        ["sec.invert_remote_scroll"] = "Inverser le sens de défilement distant (utile si le défilement naturel ou inversé est activé)",
         ["sec.silent_click"] = "Mode clic silencieux (replace le curseur hôte après le clic)",
         ["sec.hover_cursor"] = "Synchroniser la forme du curseur distant",
         ["sec.prevent_sleep"] = "Empêcher la veille en mode hôte",

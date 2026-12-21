@@ -161,6 +161,7 @@ internal static class L10nStrings_es
         ["sec.clipboard_sync"] = "Portapapeles bidireccional (sincroniza texto, imágenes y archivos entre equipos)",
         ["sec.notif_sync"] = "Sincronizar banners de notificación remotos y globos de no leídos en la barra de tareas",
         ["sec.map_ctrl_cmd"] = "Mapear atajos Ctrl a Command (⌘) de Mac al controlar macOS",
+        ["sec.invert_remote_scroll"] = "Invertir dirección de desplazamiento remoto (útil con desplazamiento natural o rueda invertida)",
         ["sec.silent_click"] = "Modo clic silencioso (devuelve el cursor del anfitrión tras hacer clic)",
         ["sec.hover_cursor"] = "Sincronizar forma del cursor remoto",
         ["sec.prevent_sleep"] = "Evitar suspensión mientras es anfitrión",

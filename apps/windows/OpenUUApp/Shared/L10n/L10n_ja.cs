@@ -161,6 +161,7 @@ internal static class L10nStrings_ja
         ["sec.clipboard_sync"] = "双方向クリップボード同期（テキスト・画像・ファイルを接続済みホスト間で自動同期）",
         ["sec.notif_sync"] = "リモート通知バナーおよびタスクバーの未読バッジ数を同期",
         ["sec.map_ctrl_cmd"] = "macOS 操作時に Ctrl ショートカットを Mac の Command (⌘) キーへ自動マッピング",
+        ["sec.invert_remote_scroll"] = "リモートスクロール方向を反転（ナチュラルスクロールやホイール反転設定時に有効）",
         ["sec.silent_click"] = "サイレントクリックモード（クリック後にホスト側カーソルを元の位置へ復帰）",
         ["sec.hover_cursor"] = "リモートカーソル形状を同期",
         ["sec.prevent_sleep"] = "ホスト稼働中はスリープを防止",

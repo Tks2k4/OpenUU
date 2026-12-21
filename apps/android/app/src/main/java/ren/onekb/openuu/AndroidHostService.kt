@@ -694,6 +694,16 @@ class AndroidHostService : Service(), NativeCallbackListener {
                     isContinuous = isContinuous
                 )
             },
+            onFallbackKey = { keyCode, isDown, modifiers ->
+                OpenUURemoteInputService.instance?.dispatchKey(
+                    keyCode = keyCode,
+                    isDown = isDown,
+                    modifiers = modifiers
+                )
+            },
+            onFallbackText = { text ->
+                OpenUURemoteInputService.instance?.dispatchTextCommit(text)
+            },
             onScreenPowerChanged = { active, ok ->
                 isScreenOffActive = active
                 reconcileScreenOffWakeLock(active)
@@ -811,6 +821,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
                     )
                 }
                 lastAppsPushedAtMs = 0L
+                OpenUURemoteInputService.instance?.setRemoteSoftKeyboardSuppressed(true)
                 updateOngoingNotification()
                 serviceScope.launch {
                     if (activeHostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW) {
@@ -822,6 +833,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 }
             }
             msg == "client disconnected" -> {
+                OpenUURemoteInputService.instance?.setRemoteSoftKeyboardSuppressed(false)
                 resetStreamQuality()
                 stopActiveMediaStreams()
                 _hostState.update {
@@ -997,7 +1009,13 @@ class AndroidHostService : Service(), NativeCallbackListener {
             }
             is ControlEvent.TextCommit -> {
                 if (activeHostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW) {
-                    commitTextViaClipboardPaste(evt.windowId, evt.text)
+                    if (evt.text.any { it.code > 0x7E }) {
+                        lastSyncedClipboardHash = sha256Hex(evt.text.toByteArray(Charsets.UTF_8))
+                    }
+                    val sent = privClient?.sendText(evt.windowId, evt.text) == true
+                    if (!sent) {
+                        OpenUURemoteInputService.instance?.dispatchTextCommit(evt.text)
+                    }
                 } else {
                     OpenUURemoteInputService.instance?.dispatchTextCommit(evt.text)
                 }
@@ -1447,6 +1465,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
     }
 
     private fun stopHostCompletely() {
+        OpenUURemoteInputService.instance?.setRemoteSoftKeyboardSuppressed(false)
         teardownInternal()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)

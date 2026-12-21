@@ -7,6 +7,8 @@ import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import java.util.ArrayDeque
 
 /**
  * Handles remote keyboard shortcuts, navigation keys, and IME text commits for the active Android focus node.
@@ -18,13 +20,20 @@ object RemoteTextCommitHelper {
         val node = findEditableFocus(service)
         if (node != null) {
             try {
-                if (insertIntoNode(node, text)) {
+                if (supportsSetText(node) && insertIntoNode(node, text)) {
                     return true
                 }
-                // Fallback to clipboard paste for custom WebView / Hybrid editors
-                val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("OpenUU", text))
-                if (node.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
+                // Fallback to clipboard paste for custom WebView / Compose / Hybrid editors
+                val pasted = runCatching {
+                    val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("OpenUU", text))
+                    node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                }.getOrDefault(false)
+                if (pasted) {
+                    return true
+                }
+                // Final attempt with ACTION_SET_TEXT even if not advertised in actionList
+                if (!supportsSetText(node) && insertIntoNode(node, text)) {
                     return true
                 }
             } finally {
@@ -222,14 +231,83 @@ object RemoteTextCommitHelper {
         }
     }
 
-    private fun findEditableFocus(service: AccessibilityService): AccessibilityNodeInfo? {
-        service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { focused ->
-            if (focused.isEditable) return focused
+    private fun supportsSetText(node: AccessibilityNodeInfo): Boolean {
+        return node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
+    }
+
+    private fun supportsPaste(node: AccessibilityNodeInfo): Boolean {
+        return node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_PASTE }
+    }
+
+    private fun isAcceptingTextInput(node: AccessibilityNodeInfo): Boolean {
+        return node.isEditable || supportsSetText(node) || supportsPaste(node)
+    }
+
+    private fun findFocusedInputInSubtree(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { focused ->
+            if (isAcceptingTextInput(focused)) {
+                return focused
+            }
             @Suppress("DEPRECATION")
             focused.recycle()
         }
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(AccessibilityNodeInfo.obtain(root))
+        var visited = 0
+        var fallbackEditable: AccessibilityNodeInfo? = null
+        try {
+            while (queue.isNotEmpty() && visited < 300) {
+                val cur = queue.removeFirst()
+                visited++
+                val isInput = isAcceptingTextInput(cur)
+                if (isInput && cur.isFocused) {
+                    fallbackEditable?.let { @Suppress("DEPRECATION") it.recycle() }
+                    return cur
+                }
+                if (isInput && fallbackEditable == null) {
+                    fallbackEditable = AccessibilityNodeInfo.obtain(cur)
+                }
+                val childCount = cur.childCount
+                for (i in 0 until childCount) {
+                    val child = cur.getChild(i) ?: continue
+                    queue.addLast(child)
+                }
+                @Suppress("DEPRECATION")
+                cur.recycle()
+            }
+        } finally {
+            while (queue.isNotEmpty()) {
+                @Suppress("DEPRECATION")
+                queue.removeFirst().recycle()
+            }
+        }
+        return fallbackEditable
+    }
+
+    private fun findEditableFocus(service: AccessibilityService): AccessibilityNodeInfo? {
+        service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { focused ->
+            if (isAcceptingTextInput(focused)) return focused
+            val nested = findFocusedInputInSubtree(focused)
+            @Suppress("DEPRECATION")
+            focused.recycle()
+            if (nested != null) return nested
+        }
+
+        // Search interactive application windows first so an open Android IME window
+        // (TYPE_INPUT_METHOD) cannot shadow the target app's focused input field.
+        val appWindows = runCatching { service.windows }.getOrNull().orEmpty()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .sortedByDescending { if (it.isActive) 1 else 0 }
+        for (win in appWindows) {
+            val root = runCatching { win.root }.getOrNull() ?: continue
+            val found = findFocusedInputInSubtree(root)
+            @Suppress("DEPRECATION")
+            root.recycle()
+            if (found != null) return found
+        }
+
         val root = service.rootInActiveWindow ?: return null
-        val found = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        val found = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFocusedInputInSubtree(root)
         @Suppress("DEPRECATION")
         root.recycle()
         return found

@@ -1004,6 +1004,7 @@ public static class L10n
         ["sec.clipboard_sync"] = ("跨多机双向剪贴板同步（复制文字 / 图片 / 文件自动同步至所有已连设备）", "跨多機雙向剪貼簿同步（複製文字 / 圖片 / 檔案自動同步至所有已連裝置）", "Bidirectional clipboard sync (auto-sync text, images & files across hosts)"),
         ["sec.notif_sync"] = ("远端消息通知横幅与本地任务栏独立图标未读红点同步", "遠端訊息通知橫幅與本機工作列獨立圖示未讀紅點同步", "Sync remote notification banners and taskbar unread badge counts"),
         ["sec.map_ctrl_cmd"] = ("操控 Mac 时智能将 Ctrl 快捷键映射为 Mac Command (⌘) 键（复制/粘贴/撤销/全选与 Windows 习惯一致）", "操控 Mac 時智慧將 Ctrl 快速鍵對應為 Mac Command (⌘) 鍵（複製/貼上/復原/全選與 Windows 習慣一致）", "Map Ctrl shortcuts to Mac Command (⌘) when controlling macOS"),
+        ["sec.invert_remote_scroll"] = ("反转远控滚轮方向（系统开启自然滚动/鼠标滚轮反转或跨系统滚动方向相反时开启）", "反轉遠控滾輪方向（系統開啟自然捲動/滑鼠滾輪反轉或跨系統捲動方向相反時開啟）", "Invert remote scroll direction (useful when natural scrolling or reversed mouse wheel is enabled)"),
         ["sec.silent_click"] = ("静默点击模式（点击后归位本机光标）", "靜默點擊模式（點擊後歸位本機游標）", "Silent click mode (restore host cursor after click)"),
         ["sec.hover_cursor"] = ("同步远端光标形状", "同步遠端游標形狀", "Sync remote cursor shape"),
         ["sec.prevent_sleep"] = ("被控期间阻止休眠息屏", "被控期間阻止休眠熄屏", "Prevent sleep while hosting"),

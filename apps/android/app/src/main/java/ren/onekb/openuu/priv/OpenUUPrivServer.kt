@@ -65,7 +65,7 @@ import kotlin.system.exitProcess
 object OpenUUPrivServer {
 
     const val PROTOCOL_MAGIC: Int = 0x4F555550 // "OUUP"
-    const val SERVER_VERSION: Int = 712
+    const val SERVER_VERSION: Int = 713
 
     // Desktop-calibrated Retina VirtualDisplay defaults:
     // 832x1536 px -> 416x768 pt desktop window (1:1 Retina, fits 13"/14" laptops & 1080p@125% displays unscaled).
@@ -514,6 +514,14 @@ object OpenUUPrivServer {
                 val winId = obj.optLong("window_id", 0L).toInt()
                 val target = resolveWindowForInput(winId) ?: return
                 inputInjector?.injectPasteKey(target.displayId)
+            }
+            "text" -> {
+                val winId = obj.optLong("window_id", 0L).toInt()
+                val text = obj.optString("text", "")
+                if (text.isNotEmpty()) {
+                    val target = resolveWindowForInput(winId) ?: return
+                    inputInjector?.injectText(target.displayId, text)
+                }
             }
             "set_screen_off" -> {
                 val targetOff = obj.optBoolean("screen_off", false)
@@ -1753,7 +1761,7 @@ object OpenUUPrivServer {
  * Routes touch, wheel scroll, Back/Home, shortcuts, and paste events to each VirtualDisplay independently.
  */
 private class PerDisplayInputInjector(
-    context: Context,
+    private val context: Context,
     private val handler: Handler,
     private val onLog: (String) -> Unit,
     private val onEmitFallbackEvent: (JSONObject) -> Unit
@@ -2078,10 +2086,169 @@ private class PerDisplayInputInjector(
         }
     }
 
+    private val keyCharMap: KeyCharacterMap by lazy {
+        KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+    }
+
+    private fun setClipboardPrivileged(text: String): Boolean {
+        val clip = android.content.ClipData.newPlainText("OpenUUInput", text)
+        val okViaBinder = runCatching {
+            val smCls = Class.forName("android.os.ServiceManager")
+            val binder = smCls.getMethod("getService", String::class.java).invoke(null, "clipboard")
+                ?: return@runCatching false
+            val stubCls = Class.forName("android.content.IClipboard\$Stub")
+            val iClipboard = stubCls
+                .getMethod("asInterface", Class.forName("android.os.IBinder"))
+                .invoke(null, binder) ?: return@runCatching false
+            val pkg = if (Process.myUid() == 2000) "com.android.shell" else context.packageName
+            val methods = iClipboard.javaClass.methods.filter { it.name == "setPrimaryClip" }
+            for (m in methods.sortedByDescending { it.parameterTypes.size }) {
+                val params = m.parameterTypes
+                val args: Array<Any?>? = when (params.size) {
+                    5 -> arrayOf(clip, pkg, null, 0, 0) // API 34-37 (Android 14-17)
+                    4 -> arrayOf(clip, pkg, null, 0)    // API 33 (Android 13)
+                    3 -> arrayOf(clip, pkg, 0)          // API 29-32 (Android 10-12)
+                    2 -> arrayOf(clip, pkg)             // API 28 and earlier
+                    else -> null
+                }
+                if (args != null) {
+                    val invoked = runCatching { m.invoke(iClipboard, *args); true }.getOrDefault(false)
+                    if (invoked) return@runCatching true
+                }
+            }
+            false
+        }.getOrDefault(false)
+        if (okViaBinder) return true
+        return runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            cm?.setPrimaryClip(clip)
+            cm != null
+        }.getOrDefault(false)
+    }
+
     fun injectPasteKey(displayId: Int) {
         handler.post {
             injectKeyTap(displayId, KeyEvent.KEYCODE_PASTE, 0)
         }
+    }
+
+    fun injectText(displayId: Int, text: String) {
+        if (text.isEmpty()) return
+        handler.post {
+            // Fast path: inject pure ASCII printable text (plus Enter/Tab) directly as real KeyEvents
+            // via KeyCharacterMap.VIRTUAL_KEYBOARD — zero clipboard clobbering, zero races, works on Android 8-17.
+            val asciiBuf = StringBuilder()
+            val nonAsciiBuf = StringBuilder()
+
+            fun flushAscii(): Boolean {
+                if (asciiBuf.isEmpty()) return true
+                val str = asciiBuf.toString()
+                asciiBuf.setLength(0)
+                var allOk = true
+                var idx = 0
+                while (idx < str.length) {
+                    when (val ch = str[idx]) {
+                        '\r' -> {
+                            if (idx + 1 < str.length && str[idx + 1] == '\n') idx++
+                            if (!injectKeyTap(displayId, KeyEvent.KEYCODE_ENTER, 0)) allOk = false
+                        }
+                        '\n' -> {
+                            if (!injectKeyTap(displayId, KeyEvent.KEYCODE_ENTER, 0)) allOk = false
+                        }
+                        '\t' -> {
+                            if (!injectKeyTap(displayId, KeyEvent.KEYCODE_TAB, 0)) allOk = false
+                        }
+                        else -> {
+                            val events = keyCharMap.getEvents(charArrayOf(ch))
+                            if (events != null && events.isNotEmpty()) {
+                                val now = SystemClock.uptimeMillis()
+                                for (rawEv in events) {
+                                    val ev = KeyEvent(
+                                        now,
+                                        now,
+                                        rawEv.action,
+                                        rawEv.keyCode,
+                                        rawEv.repeatCount,
+                                        rawEv.metaState,
+                                        KeyCharacterMap.VIRTUAL_KEYBOARD,
+                                        rawEv.scanCode,
+                                        rawEv.flags,
+                                        InputDevice.SOURCE_KEYBOARD
+                                    )
+                                    if (!injectEventOnDisplay(ev, displayId)) {
+                                        allOk = false
+                                    }
+                                }
+                            } else {
+                                nonAsciiBuf.append(ch)
+                            }
+                        }
+                    }
+                    idx++
+                }
+                return allOk
+            }
+
+            fun flushNonAscii(): Boolean {
+                if (nonAsciiBuf.isEmpty()) return true
+                val str = nonAsciiBuf.toString()
+                nonAsciiBuf.setLength(0)
+                val clipOk = setClipboardPrivileged(str)
+                val pasteOk = if (clipOk) {
+                    injectKeyTap(displayId, KeyEvent.KEYCODE_PASTE, 0)
+                } else {
+                    false
+                }
+                if (!pasteOk) {
+                    emitFallbackText(str)
+                }
+                return pasteOk
+            }
+
+            var anyAsciiFailed = false
+            for (ch in text) {
+                if (ch == '\r' || ch == '\n' || ch == '\t' || ch.code in 0x20..0x7E) {
+                    if (nonAsciiBuf.isNotEmpty()) {
+                        flushNonAscii()
+                    }
+                    asciiBuf.append(ch)
+                } else {
+                    if (asciiBuf.isNotEmpty() && !flushAscii()) {
+                        anyAsciiFailed = true
+                    }
+                    nonAsciiBuf.append(ch)
+                }
+            }
+            if (asciiBuf.isNotEmpty() && !flushAscii()) {
+                anyAsciiFailed = true
+            }
+            if (nonAsciiBuf.isNotEmpty()) {
+                flushNonAscii()
+            }
+            if (anyAsciiFailed) {
+                emitFallbackText(text)
+            }
+        }
+    }
+
+    private fun emitFallbackText(text: String) {
+        onEmitFallbackEvent(
+            JSONObject().apply {
+                put("event", "fallback_text")
+                put("text", text)
+            }
+        )
+    }
+
+    private fun emitFallbackKey(macKeyCode: Int, isDown: Boolean, macModifiers: Int) {
+        onEmitFallbackEvent(
+            JSONObject().apply {
+                put("event", "fallback_key")
+                put("key_code", macKeyCode)
+                put("is_down", isDown)
+                put("mods", macModifiers)
+            }
+        )
     }
 
     fun injectMacKey(displayId: Int, macKeyCode: Int, isDown: Boolean, macModifiers: Int) {
@@ -2112,7 +2279,9 @@ private class PerDisplayInputInjector(
                 0,
                 InputDevice.SOURCE_KEYBOARD
             )
-            injectEventOnDisplay(ev, displayId)
+            if (!injectEventOnDisplay(ev, displayId)) {
+                emitFallbackKey(macKeyCode, isDown, macModifiers)
+            }
         }
     }
 

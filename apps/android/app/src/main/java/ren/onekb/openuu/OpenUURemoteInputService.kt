@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Display
@@ -43,6 +45,7 @@ class OpenUURemoteInputService : AccessibilityService() {
         }
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var touchDispatcher: RemoteTouchDispatcher
     private val displayDispatchers = ConcurrentHashMap<Int, RemoteTouchDispatcher>()
     private val displayBoundsMap = ConcurrentHashMap<Int, Pair<Int, Int>>()
@@ -63,11 +66,35 @@ class OpenUURemoteInputService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        setRemoteSoftKeyboardSuppressed(false)
         if (instance === this) {
             instance = null
             _connectedFlow.value = false
         }
         super.onDestroy()
+    }
+
+    fun setRemoteSoftKeyboardSuppressed(suppressed: Boolean) {
+        runOnMain {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                runCatching {
+                    val mode = if (suppressed) {
+                        SHOW_MODE_HIDDEN
+                    } else {
+                        SHOW_MODE_AUTO
+                    }
+                    softKeyboardController.setShowMode(mode)
+                }
+            }
+        }
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
     }
 
     fun dispatchMouse(normX: Float, normY: Float, eventType: Int, button: Int) {
@@ -134,11 +161,15 @@ class OpenUURemoteInputService : AccessibilityService() {
     }
 
     fun dispatchKey(keyCode: Int, isDown: Boolean, modifiers: Int) {
-        RemoteTextCommitHelper.handleKeyEvent(this, keyCode, isDown, modifiers)
+        runOnMain {
+            RemoteTextCommitHelper.handleKeyEvent(this, keyCode, isDown, modifiers)
+        }
     }
 
     fun dispatchTextCommit(text: String) {
-        RemoteTextCommitHelper.commitText(this, text)
+        runOnMain {
+            RemoteTextCommitHelper.commitText(this, text)
+        }
     }
 
     private fun queryRealDisplaySize(): Pair<Int, Int> {

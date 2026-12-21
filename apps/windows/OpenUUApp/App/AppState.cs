@@ -33,6 +33,7 @@ public sealed class UserPrefsModel
     public uint DefaultQualityMode { get; set; } = 0;
     public bool DebugHud { get; set; } = false;
     public bool MapCtrlToMacCommand { get; set; } = true;
+    public bool InvertRemoteScroll { get; set; } = false;
     public string CaptureScheme { get; set; } = "main";
     public double DrawerHeight { get; set; } = 215.0;
     public bool SuppressAntiFraudWarning { get; set; } = false;
@@ -445,6 +446,22 @@ public sealed class AppState : ObservableBase, IDisposable
                 foreach (var s in _sessions.Values)
                     s.MapCtrlToMacCommandPref = value;
                 _prefs.MapCtrlToMacCommand = value;
+                SavePrefs();
+            }
+        }
+    }
+
+    private bool _invertRemoteScroll = false;
+    public bool InvertRemoteScroll
+    {
+        get => _invertRemoteScroll;
+        set
+        {
+            if (SetField(ref _invertRemoteScroll, value))
+            {
+                foreach (var s in _sessions.Values)
+                    s.InvertRemoteScroll = value;
+                _prefs.InvertRemoteScroll = value;
                 SavePrefs();
             }
         }
@@ -882,6 +899,7 @@ public sealed class AppState : ObservableBase, IDisposable
         _defaultQualityMode = StreamQualityModes.Normalize(_prefs.DefaultQualityMode);
         _showDebugHud = _prefs.DebugHud;
         _mapCtrlToMacCommand = _prefs.MapCtrlToMacCommand;
+        _invertRemoteScroll = _prefs.InvertRemoteScroll;
         _captureScheme = string.IsNullOrWhiteSpace(_prefs.CaptureScheme) ? "main" : _prefs.CaptureScheme;
         _suppressAntiFraudWarning = _prefs.SuppressAntiFraudWarning;
         _autoStartHostOnLaunch = _prefs.AutoStartHostOnLaunch ?? false;
@@ -1508,7 +1526,8 @@ public sealed class AppState : ObservableBase, IDisposable
         )
         {
             ShowDebugHud = _showDebugHud,
-            MapCtrlToMacCommandPref = _mapCtrlToMacCommand
+            MapCtrlToMacCommandPref = _mapCtrlToMacCommand,
+            InvertRemoteScroll = _invertRemoteScroll
         };
         sess.ApplyStreamQuality(_defaultQualityMode);
 

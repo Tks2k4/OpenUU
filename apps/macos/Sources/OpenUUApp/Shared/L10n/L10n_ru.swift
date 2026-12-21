@@ -193,6 +193,7 @@ let l10nStrings_ru: [String: String] = [
     "settings.clipboard_sync": "Двусторонняя синхронизация буфера обмена между хостами (текст, фото и файлы)",
     "settings.notif_sync": "Синхронизировать баннеры уведомлений и счётчики на значках в Dock",
     "settings.silent_click": "Тихий клик (без перехвата курсора)",
+    "settings.invert_remote_scroll": "Инвертировать направление удалённой прокрутки (при естественной или обратной прокрутке)",
     "settings.hover_cursor": "Синхронизировать форму курсора",
     "settings.prevent_sleep": "Запретить сон экрана",
     "settings.startup_group": "Автозапуск и авто-хост",

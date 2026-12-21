@@ -193,6 +193,7 @@ let l10nStrings_ja: [String: String] = [
     "settings.clipboard_sync": "複数デバイス間の双方向クリップボード同期（テキスト・画像・ファイルを自動同期）",
     "settings.notif_sync": "リモートの通知バナーおよびローカル Dock アイコンの未読バッジを同期",
     "settings.silent_click": "サイレントクリック（物理カーソルを奪わずバックグラウンド入力）",
+    "settings.invert_remote_scroll": "リモートスクロール方向を反転（ナチュラルスクロールやホイール反転設定時に有効）",
     "settings.hover_cursor": "リモートカーソル形状を同期",
     "settings.prevent_sleep": "共有中はディスプレイのスリープを防止",
     "settings.startup_group": "自動起動とホスト待機",

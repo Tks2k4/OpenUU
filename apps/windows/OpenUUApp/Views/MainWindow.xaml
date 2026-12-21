@@ -1515,6 +1515,13 @@
                                 <CheckBox x:Name="MapCtrlToCmdCheck"
                                           Style="{StaticResource ModernToggleSwitchStyle}"
                                           Content="{DynamicResource L_sec_map_ctrl_cmd}"
+                                          Margin="0,0,0,10"
+                                          FontSize="12.5"
+                                          Checked="QualityCheck_Changed"
+                                          Unchecked="QualityCheck_Changed" />
+                                <CheckBox x:Name="InvertRemoteScrollCheck"
+                                          Style="{StaticResource ModernToggleSwitchStyle}"
+                                          Content="{DynamicResource L_sec_invert_remote_scroll}"
                                           Margin="0,0,0,12"
                                           FontSize="12.5"
                                           Checked="QualityCheck_Changed"

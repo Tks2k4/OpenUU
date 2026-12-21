@@ -4527,6 +4527,7 @@ private class DirectRemoteImeEditText(context: Context) : EditText(context) {
         KeyEvent.KEYCODE_DEL -> MacKeyCodes.DELETE
         KeyEvent.KEYCODE_FORWARD_DEL -> MacKeyCodes.FORWARD_DELETE
         KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> MacKeyCodes.RETURN
+        KeyEvent.KEYCODE_SPACE -> MacKeyCodes.SPACE
         KeyEvent.KEYCODE_TAB -> MacKeyCodes.TAB
         KeyEvent.KEYCODE_ESCAPE -> MacKeyCodes.ESCAPE
         KeyEvent.KEYCODE_DPAD_LEFT -> MacKeyCodes.LEFT
@@ -4628,6 +4629,7 @@ private class DirectRemoteImeEditText(context: Context) : EditText(context) {
                 onKeyEventCallback?.invoke(macCode, false, false, if (downMods != 0) downMods else null)
                 return true
             }
+            return false
         }
 
         val special = mapSpecialAndroidKeyCode(event.keyCode)
@@ -4779,6 +4781,13 @@ private class DirectRemoteImeEditText(context: Context) : EditText(context) {
                             if (event.action == KeyEvent.ACTION_DOWN) {
                                 resetToSentinel()
                                 onKeyTapCallback?.invoke(MacKeyCodes.RETURN, isRepeat)
+                            }
+                            return true
+                        }
+                        KeyEvent.KEYCODE_SPACE -> {
+                            if (event.action == KeyEvent.ACTION_DOWN) {
+                                resetToSentinel()
+                                onKeyTapCallback?.invoke(MacKeyCodes.SPACE, isRepeat)
                             }
                             return true
                         }

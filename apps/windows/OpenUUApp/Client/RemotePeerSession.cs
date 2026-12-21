@@ -288,6 +288,18 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
         }
     }
 
+    private bool _invertRemoteScroll;
+    public bool InvertRemoteScroll
+    {
+        get => _invertRemoteScroll;
+        set
+        {
+            _invertRemoteScroll = value;
+            foreach (var pw in _proxyWindows.Values)
+                pw.InvertRemoteScroll = value;
+        }
+    }
+
     private bool _showDebugHud;
     public bool ShowDebugHud
     {
@@ -965,7 +977,8 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
             msg => OnStatusLog?.Invoke($"[{Alias}] {msg}")
         )
         {
-            MapCtrlToMacCommand = _mapCtrlToMacCommandPref && _remoteIsMacOs
+            MapCtrlToMacCommand = _mapCtrlToMacCommandPref && _remoteIsMacOs,
+            InvertRemoteScroll = _invertRemoteScroll
         };
         if (renderer.IsHevcFallbackActive)
             pw.ShowHevcUnsupportedNotice();

@@ -2511,6 +2511,41 @@ OPENUU_MEDIA_API int32_t openuu_capture_hwnd_bgra(
         cropH = winH;
     }
 
+    // Track per-thread PrintWindow capability for the active HWND so a transient busy spike or
+    // DWM surface hiccup on a normal window never falls back to screen-space BitBlt (which would
+    // leak overlapping desktop overlays / layered widgets / other windows into single-app capture).
+    struct HwndCaptureState {
+        HWND hwnd = nullptr;
+        bool everPrinted = false;
+        int consecutiveFailures = 0;
+    };
+    thread_local HwndCaptureState tl_capState = {};
+    if (tl_capState.hwnd != hwnd) {
+        tl_capState = {hwnd, false, 0};
+    }
+
+    // Guard PrintWindow with a 100ms responsiveness probe: PrintWindow sends a synchronous message
+    // to hwnd's thread, which would block indefinitely if the target process is hung.
+    DWORD_PTR probeResult = 0;
+    SetLastError(0);
+    BOOL threadResponsive = SendMessageTimeoutW(
+        hwnd,
+        WM_NULL,
+        0,
+        0,
+        SMTO_ABORTIFHUNG | SMTO_BLOCK,
+        100,
+        &probeResult
+    );
+    const DWORD probeErr = threadResponsive ? 0 : GetLastError();
+    const bool probeAccessDenied = (!threadResponsive && probeErr == ERROR_ACCESS_DENIED);
+
+    // If the target thread is merely busy/unresponsive (not a UIPI access-denied window),
+    // skip this tick and let the caller reuse the previous frame rather than capturing the desktop.
+    if (!threadResponsive && !probeAccessDenied) {
+        return 0;
+    }
+
     HDC screenDC = GetDC(nullptr);
     if (!screenDC) return -1;
 
@@ -2518,23 +2553,7 @@ OPENUU_MEDIA_API int32_t openuu_capture_hwnd_bgra(
     HBITMAP srcBmp = CreateCompatibleBitmap(screenDC, winW, winH);
     HGDIOBJ oldSrc = SelectObject(srcDC, srcBmp);
 
-    // Guard PrintWindow with a 35ms responsiveness probe: PrintWindow sends a synchronous message to hwnd's thread,
-    // which would block indefinitely if the target process is hung or sleeping without pumping messages.
-    DWORD_PTR probeResult = 0;
-    BOOL threadResponsive = SendMessageTimeoutW(
-        hwnd,
-        WM_NULL,
-        0,
-        0,
-        SMTO_ABORTIFHUNG | SMTO_BLOCK,
-        35,
-        &probeResult
-    );
-
-    BOOL printed = FALSE;
-    if (threadResponsive) {
-        printed = PrintWindow(hwnd, srcDC, PW_RENDERFULLCONTENT);
-    }
+    BOOL printed = threadResponsive ? PrintWindow(hwnd, srcDC, PW_RENDERFULLCONTENT) : FALSE;
 
     int srcCropX = cropX;
     int srcCropY = cropY;
@@ -2542,6 +2561,9 @@ OPENUU_MEDIA_API int32_t openuu_capture_hwnd_bgra(
     int srcCropH = cropH;
 
     if (printed) {
+        tl_capState.everPrinted = true;
+        tl_capState.consecutiveFailures = 0;
+
         // Handle DWM DPI-virtualized windows on HiDPI monitors (e.g. 96-DPI legacy Win32/WinForms window on 144/192-DPI display):
         // PrintWindow renders DPI-unaware windows at their logical 96-DPI dimensions inside srcBmp rather than physical pixels.
         using GetDpiForWindowFn = UINT(WINAPI *)(HWND);
@@ -2569,8 +2591,22 @@ OPENUU_MEDIA_API int32_t openuu_capture_hwnd_bgra(
             }
         }
     } else {
-        // Non-blocking DWM desktop screen-space fallback for hung/console windows
-        BitBlt(srcDC, cropX, cropY, cropW, cropH, screenDC, visRect.left, visRect.top, SRCCOPY | CAPTUREBLT);
+        tl_capState.consecutiveFailures++;
+        constexpr int kScreenFallbackThreshold = 10;
+        // Only fall back to screen-space BitBlt for windows that have never succeeded with PrintWindow
+        // and failed consistently (e.g. legacy console or UIPI-elevated windows).
+        if (tl_capState.everPrinted || (!probeAccessDenied && tl_capState.consecutiveFailures < kScreenFallbackThreshold)) {
+            SelectObject(srcDC, oldSrc);
+            if (srcBmp) DeleteObject(srcBmp);
+            if (srcDC) DeleteDC(srcDC);
+            ReleaseDC(nullptr, screenDC);
+            return 0;
+        }
+        // Omit CAPTUREBLT for non-layered target windows so third-party WS_EX_LAYERED desktop widgets
+        // (e.g. Rainmeter skins, floating overlays) are excluded from the screen-space fallback.
+        const bool targetIsLayered = (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED) != 0;
+        const DWORD rop = targetIsLayered ? (SRCCOPY | CAPTUREBLT) : SRCCOPY;
+        BitBlt(srcDC, cropX, cropY, cropW, cropH, screenDC, visRect.left, visRect.top, rop);
     }
 
     BITMAPINFO bmi = {};

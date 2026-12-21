@@ -122,7 +122,7 @@ OPENUU_MEDIA_API int32_t openuu_media_get_convert_mode(void);
 
 /// Capture a single Win32 HWND's private DWM surface (`PrintWindow` with `PW_RENDERFULLCONTENT`) scaled into
 /// an even-sized `dst_width x dst_height` top-down BGRA32 buffer, computing a fast pixel-change hash.
-/// Returns 1 on success, 0 if window invalid/minimized, <0 on error.
+/// Returns 1 on success, 0 if window invalid/minimized/temporarily busy (caller keeps last frame), <0 on error.
 OPENUU_MEDIA_API int32_t openuu_capture_hwnd_bgra(
     void *hwnd,
     int32_t dst_width,

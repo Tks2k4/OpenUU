@@ -2497,6 +2497,7 @@ private final class DirectRemoteIMETextField: UITextField, UITextFieldDelegate {
     private static func mapSpecialHIDUsage(_ usage: UIKeyboardHIDUsage) -> UInt32? {
         switch usage {
         case .keyboardReturnOrEnter, .keypadEnter: return MacKeyCodes.returnKey
+        case .keyboardSpacebar: return MacKeyCodes.space
         case .keyboardEscape: return MacKeyCodes.escape
         case .keyboardTab: return MacKeyCodes.tab
         case .keyboardDeleteOrBackspace: return MacKeyCodes.delete

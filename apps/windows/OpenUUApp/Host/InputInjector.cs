@@ -17,6 +17,7 @@ public sealed class InputInjector : IDisposable
 
     private Win32Interop.POINT? _savedHostCursor;
     private CancellationTokenSource? _restoreCursorCts;
+    private long _restoreCursorGen;
     private bool _isRemoteButtonDown;
     private long _lastHoverTickMs;
     private long _lastUipiWarnTickMs;
@@ -142,7 +143,7 @@ public sealed class InputInjector : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _restoreCursorCts?.Cancel();
+        try { _restoreCursorCts?.Cancel(); } catch { }
         _queue.CompleteAdding();
     }
 
@@ -263,7 +264,7 @@ public sealed class InputInjector : IDisposable
                 }
                 else if (type == 3) // Drag
                 {
-                    _restoreCursorCts?.Cancel();
+                    CancelPendingHostCursorRestore();
                     SendMouseAbsolute(px, py, Win32Interop.MOUSEEVENTF_MOVE, 0);
                 }
                 else if (type == 2) // Up
@@ -281,19 +282,34 @@ public sealed class InputInjector : IDisposable
 
             case "scroll":
             {
-                int px = bounds.Left + (int)Math.Round((msg.X ?? 0f) * dpiScale);
-                int py = bounds.Top + (int)Math.Round((msg.Y ?? 0f) * dpiScale);
-                SaveHostCursorBeforeWarp();
-                SendMouseAbsolute(px, py, Win32Interop.MOUSEEVENTF_MOVE, 0);
-                EmitScroll(
+                uint scrollPhase = msg.ScrollPhase ?? 0;
+                uint momentumPhase = msg.MomentumPhase ?? 0;
+                var (wheelX, wheelY) = ComputeScrollWheelDeltas(
                     msg.WindowId ?? 0,
                     msg.DeltaX ?? 0f,
                     msg.DeltaY ?? 0f,
                     msg.IsContinuous ?? true,
-                    msg.ScrollPhase ?? 0,
-                    msg.MomentumPhase ?? 0
+                    scrollPhase,
+                    momentumPhase
                 );
-                ScheduleHostCursorRestore(35);
+                int restoreDelayMs = ResolveScrollCursorRestoreDelayMs(scrollPhase, momentumPhase);
+
+                if (wheelX == 0 && wheelY == 0)
+                {
+                    if (_savedHostCursor != null)
+                        ScheduleHostCursorRestore(restoreDelayMs);
+                    break;
+                }
+
+                int px = bounds.Left + (int)Math.Round((msg.X ?? 0f) * dpiScale);
+                int py = bounds.Top + (int)Math.Round((msg.Y ?? 0f) * dpiScale);
+                px = Math.Clamp(px, bounds.Left + 1, Math.Max(bounds.Left + 1, bounds.Right - 2));
+                py = Math.Clamp(py, bounds.Top + 1, Math.Max(bounds.Top + 1, bounds.Bottom - 2));
+
+                SaveHostCursorBeforeWarp();
+                MoveCursorIfNeeded(px, py);
+                EmitScrollWheelInputs(wheelX, wheelY);
+                ScheduleHostCursorRestore(restoreDelayMs);
                 break;
             }
 
@@ -382,10 +398,7 @@ public sealed class InputInjector : IDisposable
             }
             case "scroll":
             {
-                int px = (int)Math.Round((msg.X ?? 0f) * dpi);
-                int py = (int)Math.Round((msg.Y ?? 0f) * dpi);
-                SendMouseAbsolute(px, py, Win32Interop.MOUSEEVENTF_MOVE, 0);
-                EmitScroll(
+                var (wheelX, wheelY) = ComputeScrollWheelDeltas(
                     MultiWindowCaptureManager.FullDesktopWindowId,
                     msg.DeltaX ?? 0f,
                     msg.DeltaY ?? 0f,
@@ -393,6 +406,13 @@ public sealed class InputInjector : IDisposable
                     msg.ScrollPhase ?? 0,
                     msg.MomentumPhase ?? 0
                 );
+                if (wheelX == 0 && wheelY == 0)
+                    break;
+
+                int px = (int)Math.Round((msg.X ?? 0f) * dpi);
+                int py = (int)Math.Round((msg.Y ?? 0f) * dpi);
+                MoveCursorIfNeeded(px, py);
+                EmitScrollWheelInputs(wheelX, wheelY);
                 break;
             }
             case "key":
@@ -542,10 +562,22 @@ public sealed class InputInjector : IDisposable
         );
     }
 
+    private void CancelPendingHostCursorRestore()
+    {
+        _restoreCursorGen++;
+        var prev = _restoreCursorCts;
+        _restoreCursorCts = null;
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { }
+            try { prev.Dispose(); } catch { }
+        }
+    }
+
     private void SaveHostCursorBeforeWarp()
     {
         if (!SilentMode) return;
-        _restoreCursorCts?.Cancel();
+        CancelPendingHostCursorRestore();
         if (_savedHostCursor == null && Win32Interop.GetCursorPos(out var pt))
             _savedHostCursor = pt;
     }
@@ -554,10 +586,17 @@ public sealed class InputInjector : IDisposable
     {
         if (!SilentMode)
         {
+            CancelPendingHostCursorRestore();
             _savedHostCursor = null;
             return;
         }
-        _restoreCursorCts?.Cancel();
+        if (_savedHostCursor == null)
+        {
+            CancelPendingHostCursorRestore();
+            return;
+        }
+        CancelPendingHostCursorRestore();
+        long gen = _restoreCursorGen;
         var cts = new CancellationTokenSource();
         _restoreCursorCts = cts;
         var ct = cts.Token;
@@ -566,16 +605,48 @@ public sealed class InputInjector : IDisposable
             try
             {
                 await Task.Delay(delayMs, ct);
-                if (!_isRemoteButtonDown && _savedHostCursor is { } saved)
+                if (ct.IsCancellationRequested || _disposed) return;
+                _queue.TryAdd(() =>
                 {
-                    _savedHostCursor = null;
-                    Win32Interop.SetCursorPos(saved.X, saved.Y);
-                }
+                    if (_disposed || gen != _restoreCursorGen || _isRemoteButtonDown)
+                        return;
+                    if (_savedHostCursor is { } saved)
+                    {
+                        _savedHostCursor = null;
+                        Win32Interop.SetCursorPos(saved.X, saved.Y);
+                    }
+                });
+            }
+            catch (OperationCanceledException)
+            {
             }
             catch
             {
             }
         }, ct);
+    }
+
+    private static int ResolveScrollCursorRestoreDelayMs(uint scrollPhase, uint momentumPhase)
+    {
+        // Active continuous gesture or momentum coasting: keep cursor anchored and only use a safety-net timeout
+        // in case the end-phase packet is lost over the network.
+        if (scrollPhase is 1 or 2 || momentumPhase is 1 or 2)
+            return 650;
+        // Finger lifted: momentum may begin on the next client frame (~16-80ms), so wait briefly before restoring.
+        if (scrollPhase == 4)
+            return 140;
+        // Momentum explicitly finished: restore promptly.
+        if (momentumPhase == 3)
+            return 45;
+        // Unphased discrete wheel or continuous stream without phase markers.
+        return 220;
+    }
+
+    private static void MoveCursorIfNeeded(int screenX, int screenY)
+    {
+        if (Win32Interop.GetCursorPos(out var cur) && cur.X == screenX && cur.Y == screenY)
+            return;
+        SendMouseAbsolute(screenX, screenY, Win32Interop.MOUSEEVENTF_MOVE, 0);
     }
 
     private static uint SendMouseAbsolute(int screenX, int screenY, uint mouseFlags, int wheelDelta)
@@ -605,7 +676,7 @@ public sealed class InputInjector : IDisposable
         return Win32Interop.SendInput(1, new[] { input }, Marshal.SizeOf<Win32Interop.INPUT>());
     }
 
-    private void EmitScroll(
+    private (int WheelX, int WheelY) ComputeScrollWheelDeltas(
         uint windowId,
         float deltaX,
         float deltaY,
@@ -643,6 +714,11 @@ public sealed class InputInjector : IDisposable
             wheelX = (int)Math.Round(-deltaX * 120f);
         }
 
+        return (wheelX, wheelY);
+    }
+
+    private static void EmitScrollWheelInputs(int wheelX, int wheelY)
+    {
         if (wheelY != 0)
         {
             var inY = new Win32Interop.INPUT

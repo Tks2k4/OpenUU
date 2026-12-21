@@ -358,6 +358,7 @@ final class OpenUUBridge: @unchecked Sendable {
     var onProbeResults: (([DeviceProbeResultModel]) -> Void)?
     var onDiagProgress: ((String) -> Void)?
     var onDiagResult: ((LinkDiagReportModel) -> Void)?
+    var invertRemoteScroll: Bool = false
 
     init(deviceName: String = Host.current().localizedName ?? "OpenUU-Mac") {
         guard let rt = deviceName.withCString({ openuu_runtime_create($0) }) else {
@@ -673,7 +674,9 @@ final class OpenUUBridge: @unchecked Sendable {
         isContinuous: Bool,
         modifiers: UInt32
     ) {
-        _ = openuu_send_scroll_event(runtime, windowID, x, y, deltaX, deltaY, isContinuous, modifiers)
+        let effDeltaX = invertRemoteScroll ? -deltaX : deltaX
+        let effDeltaY = invertRemoteScroll ? -deltaY : deltaY
+        _ = openuu_send_scroll_event(runtime, windowID, x, y, effDeltaX, effDeltaY, isContinuous, modifiers)
     }
 
     func sendKey(

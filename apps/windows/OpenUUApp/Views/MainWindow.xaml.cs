@@ -423,6 +423,7 @@ public partial class MainWindow : Window
             ClipboardSyncCheck.IsChecked = _state.ClipboardSyncEnabled;
             NotifSyncCheck.IsChecked = _state.NotificationSyncEnabled;
             MapCtrlToCmdCheck.IsChecked = _state.MapCtrlToMacCommand;
+            InvertRemoteScrollCheck.IsChecked = _state.InvertRemoteScroll;
             SilentClickCheck.IsChecked = _state.SilentClickMode;
             HoverCursorCheck.IsChecked = _state.HoverCursorSync;
             PreventSleepCheck.IsChecked = _state.PreventDisplaySleep;
@@ -2326,6 +2327,7 @@ public partial class MainWindow : Window
         _state.ClipboardSyncEnabled = ClipboardSyncCheck.IsChecked == true;
         _state.NotificationSyncEnabled = NotifSyncCheck.IsChecked == true;
         _state.MapCtrlToMacCommand = MapCtrlToCmdCheck.IsChecked == true;
+        _state.InvertRemoteScroll = InvertRemoteScrollCheck.IsChecked == true;
         _state.SilentClickMode = SilentClickCheck.IsChecked == true;
         _state.HoverCursorSync = HoverCursorCheck.IsChecked == true;
         _state.PreventDisplaySleep = PreventSleepCheck.IsChecked == true;

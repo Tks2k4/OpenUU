@@ -193,6 +193,7 @@ let l10nStrings_ko: [String: String] = [
     "settings.clipboard_sync": "호스트 간 양방향 클립보드 동기화 (텍스트, 이미지 및 파일)",
     "settings.notif_sync": "원격 알림 배너 및 로컬 Dock 읽지 않은 배지 동기화",
     "settings.silent_click": "무음 클릭 (물리 커서 간섭 없음)",
+    "settings.invert_remote_scroll": "원격 스크롤 방향 반전 (자연스러운 스크롤 또는 휠 반전 사용 시)",
     "settings.hover_cursor": "원격 커서 모양 동기화",
     "settings.prevent_sleep": "공유 중 디스플레이 잠자기 방지",
     "settings.startup_group": "자동 시작 및 호스트 대기",

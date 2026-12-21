@@ -193,6 +193,7 @@ let l10nStrings_es: [String: String] = [
     "settings.clipboard_sync": "Portapapeles bidireccional entre equipos (texto, imágenes y archivos)",
     "settings.notif_sync": "Sincronizar banners de notificación remotos y globos de no leídos en el Dock local",
     "settings.silent_click": "Clic silencioso (no intrusivo)",
+    "settings.invert_remote_scroll": "Invertir dirección de desplazamiento remoto (útil con desplazamiento natural o rueda invertida)",
     "settings.hover_cursor": "Sincronizar cursor remoto",
     "settings.prevent_sleep": "Evitar suspensión de pantalla",
     "settings.startup_group": "Inicio automático y anfitrión",
