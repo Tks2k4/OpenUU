@@ -256,7 +256,11 @@ fi
 
   if [ -n "$SIGN_ID" ]; then
     echo "==> Signing with persistent certificate: $SIGN_ID"
-    codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"
+    if [[ "$SIGN_ID" == "Developer ID Application:"* ]]; then
+      codesign --force --deep --options runtime --timestamp --sign "$SIGN_ID" "$APP_DIR"
+    else
+      codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"
+    fi
   else
     echo "==> WARNING: No persistent code-signing certificate found; falling back to ad-hoc signing (TCC permissions will reset on rebuild)."
     codesign --force --deep --sign - "$APP_DIR"

@@ -1628,6 +1628,22 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
+                                <CheckBox x:Name="WanLanOnlyCheck"
+                                          Style="{StaticResource ModernToggleSwitchStyle}"
+                                          Content="{DynamicResource L_net_lan_only}"
+                                          AutomationProperties.HelpText="{DynamicResource L_net_lan_only_hint}"
+                                          VerticalAlignment="Center" Margin="0,0,16,0" FontSize="12"
+                                          Checked="WanFormCheck_Changed" Unchecked="WanFormCheck_Changed" />
+                                <TextBlock Grid.Column="1" Text="{DynamicResource L_net_lan_only_hint}"
+                                           TextWrapping="Wrap" VerticalAlignment="Center" FontSize="11.5"
+                                           Foreground="{StaticResource TextSecondary}" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
                                 <CheckBox x:Name="WanCrossSubnetCheck"
                                           Style="{StaticResource ModernToggleSwitchStyle}"
                                           Content="{DynamicResource L_net_cross_subnet_lan}"
