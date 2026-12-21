@@ -74,8 +74,15 @@ public partial class ProxyWindow : Window
     private WpfButton? _detachedHostScreenBtn;
     private WpfButton? _detachedMuteBtn;
     private WpfButton? _detachedCloseStreamBtn;
+    private readonly record struct CapsuleMaximizeSnapshot(
+        Rect RestoreBounds,
+        double? RestoreProportionalScale,
+        bool WasProportional
+    );
+
     private bool _isDraggingCapsuleMove;
     private bool _isDraggingFromDetachedBar;
+    private CapsuleMaximizeSnapshot? _capsuleMaximizeSnapshot;
     private int _openPillMenuCount;
     private Win32Interop.POINT _capsuleDragStartCursorPx;
     private Win32Interop.POINT _capsuleDragStartWindowPx;
@@ -315,6 +322,8 @@ public partial class ProxyWindow : Window
                 _pendingSysCommandIsResize = false;
                 _sizeMoveDidResize = false;
                 _isProportionalScaleResize = _isUserBorderResizing && IsProportionalScaleModifierPressed();
+                if (_isUserBorderResizing)
+                    _capsuleMaximizeSnapshot = null;
                 if (_isUserBorderResizing && !_isProportionalScaleResize)
                     _proportionalScaleFactor = null;
                 _settleAspectCts?.Cancel();
@@ -325,6 +334,7 @@ public partial class ProxyWindow : Window
                 {
                     bool wasResizing = _isUserBorderResizing;
                     _isUserBorderResizing = true;
+                    _capsuleMaximizeSnapshot = null;
                     if (!_isProportionalScaleResize && IsProportionalScaleModifierPressed())
                     {
                         _isProportionalScaleResize = true;
@@ -543,6 +553,7 @@ public partial class ProxyWindow : Window
 
         if (isFloating)
         {
+            _capsuleMaximizeSnapshot = null;
             TeardownDetachedBar();
             ShowInTaskbar = false;
             ShowActivated = false;
@@ -633,6 +644,7 @@ public partial class ProxyWindow : Window
             ReleaseAllTrackedKeys();
             _currentWindowId = windowId;
             _proportionalScaleFactor = null;
+            _capsuleMaximizeSnapshot = null;
         }
         bool isDesktop = windowId == MultiWindowCaptureManager.FullDesktopWindowId;
         bool showWinKeys = isDesktop && string.Equals(_remoteHostOs, "windows", StringComparison.OrdinalIgnoreCase);
@@ -659,8 +671,9 @@ public partial class ProxyWindow : Window
             else
             {
                 var work = isInitialAutoSize ? SystemParameters.WorkArea : GetCurrentMonitorWorkAreaDip();
-                double maxW = Math.Max(320, work.Width - 40);
-                double maxH = Math.Max(240, work.Height - 40);
+                bool isCapsuleMaximized = !isInitialAutoSize && _capsuleMaximizeSnapshot.HasValue;
+                double maxW = isCapsuleMaximized ? work.Width : Math.Max(320, work.Width - 40);
+                double maxH = isCapsuleMaximized ? work.Height : Math.Max(240, work.Height - 40);
                 double activeScale = (!IsFloatingPopover && !isInitialAutoSize && _proportionalScaleFactor is double userScale)
                     ? userScale
                     : 1.0;
@@ -674,10 +687,10 @@ public partial class ProxyWindow : Window
                 }
                 double? nextLeft = isInitialAutoSize
                     ? Math.Clamp(Left, work.Left + 12, Math.Max(work.Left + 12, work.Right - targetW - 12))
-                    : null;
+                    : (isCapsuleMaximized ? (double?)Math.Round(work.Left + (work.Width - targetW) / 2.0) : null);
                 double? nextTop = isInitialAutoSize
                     ? Math.Clamp(Top, work.Top + 12, Math.Max(work.Top + 12, work.Bottom - targetH - 12))
-                    : null;
+                    : (isCapsuleMaximized ? (double?)Math.Round(work.Top + (work.Height - targetH) / 2.0) : null);
                 ApplyProgrammaticBounds(targetW, targetH, nextLeft, nextTop);
             }
 
@@ -775,7 +788,7 @@ public partial class ProxyWindow : Window
         }
     }
 
-    private void ScheduleAspectSettleFallback()
+    private void ScheduleAspectSettleFallback(bool centerInWorkArea = false)
     {
         // Aspect-ratio settle fallback if Host window hit max/min size or is non-resizable
         _settleAspectCts?.Cancel();
@@ -805,8 +818,8 @@ public partial class ProxyWindow : Window
                         return;
 
                     var work = GetCurrentMonitorWorkAreaDip();
-                    double maxW = Math.Max(320.0, work.Width - 24.0);
-                    double maxH = Math.Max(240.0, work.Height - 24.0);
+                    double maxW = centerInWorkArea ? work.Width : Math.Max(320.0, work.Width - 24.0);
+                    double maxH = centerInWorkArea ? work.Height : Math.Max(240.0, work.Height - 24.0);
                     double fittedW = Math.Min(ActualWidth, maxW);
                     double fittedH = Math.Round(fittedW / remoteAspect);
                     if (fittedH > maxH)
@@ -814,7 +827,17 @@ public partial class ProxyWindow : Window
                         fittedH = maxH;
                         fittedW = Math.Round(fittedH * remoteAspect);
                     }
-                    ApplyProgrammaticBounds(fittedW, fittedH);
+                    if (centerInWorkArea)
+                    {
+                        double cx = Math.Round(work.Left + (work.Width - fittedW) / 2.0);
+                        double cy = Math.Round(work.Top + (work.Height - fittedH) / 2.0);
+                        ApplyProgrammaticBounds(fittedW, fittedH, cx, cy);
+                    }
+                    else
+                    {
+                        ApplyProgrammaticBounds(fittedW, fittedH);
+                    }
+                    RepositionDetachedBar();
                 });
             }
             catch
@@ -1412,10 +1435,106 @@ public partial class ProxyWindow : Window
     // Hover Titlebar Capsule Actions
     // ========================================================================
 
+    private void ToggleCapsuleMaximize(bool proportional)
+    {
+        if (IsFloatingPopover || _currentWindowId == 0)
+            return;
+
+        _settleAspectCts?.Cancel();
+        _lastUserResizeMs = Environment.TickCount64;
+
+        if (WindowState == WindowState.Maximized)
+        {
+            WindowState = WindowState.Normal;
+            _capsuleMaximizeSnapshot = null;
+            RepositionDetachedBar();
+            ReportDisplayLongEdge();
+            InteractiveSurface.Focus();
+            return;
+        }
+
+        var work = GetCurrentMonitorWorkAreaDip();
+
+        if (_capsuleMaximizeSnapshot is { } snapshot)
+        {
+            _capsuleMaximizeSnapshot = null;
+            double restoreW = Math.Min(snapshot.RestoreBounds.Width, work.Width);
+            double restoreH = Math.Min(snapshot.RestoreBounds.Height, work.Height);
+            double restoreX = Math.Clamp(snapshot.RestoreBounds.Left, work.Left, Math.Max(work.Left, work.Right - restoreW));
+            double restoreY = Math.Clamp(snapshot.RestoreBounds.Top, work.Top, Math.Max(work.Top, work.Bottom - restoreH));
+
+            ApplyProgrammaticBounds(Math.Round(restoreW), Math.Round(restoreH), Math.Round(restoreX), Math.Round(restoreY));
+            _proportionalScaleFactor = snapshot.RestoreProportionalScale;
+
+            if (!snapshot.WasProportional && _currentWindowId != MultiWindowCaptureManager.FullDesktopWindowId)
+            {
+                _lastResizeSentMs = _lastUserResizeMs;
+                _bridge.SendResizeWindow(_currentWindowId, (float)Math.Round(restoreW), (float)Math.Round(restoreH));
+            }
+            RepositionDetachedBar();
+            ReportDisplayLongEdge();
+            OnWindowMovedByUser?.Invoke();
+            InteractiveSurface.Focus();
+            return;
+        }
+
+        double curW = ActualWidth > 10 ? ActualWidth : Width;
+        double curH = ActualHeight > 10 ? ActualHeight : Height;
+        bool isFullDesktop = _currentWindowId == MultiWindowCaptureManager.FullDesktopWindowId;
+        bool useProportionalFit = proportional || isFullDesktop;
+        _capsuleMaximizeSnapshot = new CapsuleMaximizeSnapshot(
+            new Rect(Left, Top, curW, curH),
+            _proportionalScaleFactor,
+            useProportionalFit
+        );
+
+        double targetX, targetY, targetW, targetH;
+        if (useProportionalFit && RemoteLogicalSize.Width > 10 && RemoteLogicalSize.Height > 10)
+        {
+            double scale = Math.Min(work.Width / RemoteLogicalSize.Width, work.Height / RemoteLogicalSize.Height);
+            targetW = Math.Max(160.0, Math.Floor(RemoteLogicalSize.Width * scale));
+            targetH = Math.Max(100.0, Math.Floor(RemoteLogicalSize.Height * scale));
+            targetX = Math.Round(work.Left + (work.Width - targetW) / 2.0);
+            targetY = Math.Round(work.Top + (work.Height - targetH) / 2.0);
+            _proportionalScaleFactor = Math.Abs(scale - 1.0) <= 0.015 ? null : scale;
+        }
+        else
+        {
+            targetX = work.Left;
+            targetY = work.Top;
+            targetW = work.Width;
+            targetH = work.Height;
+            _proportionalScaleFactor = null;
+        }
+
+        ApplyProgrammaticBounds(targetW, targetH, targetX, targetY);
+
+        if (!useProportionalFit && !isFullDesktop)
+        {
+            _lastResizeSentMs = _lastUserResizeMs;
+            _bridge.SendResizeWindow(_currentWindowId, (float)targetW, (float)targetH);
+            ScheduleAspectSettleFallback(centerInWorkArea: true);
+        }
+        RepositionDetachedBar();
+        ReportDisplayLongEdge();
+        OnWindowMovedByUser?.Invoke();
+        InteractiveSurface.Focus();
+    }
+
     private void HoverTitlebarPill_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        if (e.ChangedButton != MouseButton.Left || WindowState == WindowState.Maximized)
+        if (e.ChangedButton != MouseButton.Left)
+            return;
+
+        if (e.ClickCount == 2)
+        {
+            EndCapsuleMoveDrag();
+            ToggleCapsuleMaximize(proportional: IsProportionalScaleModifierPressed());
+            return;
+        }
+
+        if (WindowState == WindowState.Maximized)
             return;
 
         _isLeftMouseDown = false;
@@ -1863,7 +1982,17 @@ public partial class ProxyWindow : Window
 
     private void DetachedBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ChangedButton != MouseButton.Left || WindowState == WindowState.Maximized)
+        if (e.ChangedButton != MouseButton.Left)
+            return;
+        if (e.ClickCount == 2)
+        {
+            _isDraggingFromDetachedBar = false;
+            (sender as UIElement)?.ReleaseMouseCapture();
+            ToggleCapsuleMaximize(proportional: IsProportionalScaleModifierPressed());
+            e.Handled = true;
+            return;
+        }
+        if (WindowState == WindowState.Maximized)
             return;
         if (sender is UIElement el && _detachedBarWindow != null)
         {

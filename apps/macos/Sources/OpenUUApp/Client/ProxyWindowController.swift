@@ -95,10 +95,17 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         case corner
     }
 
+    private struct CapsuleMaximizeSnapshot {
+        let restoreFrame: NSRect
+        let restoreProportionalScale: CGFloat?
+        let wasProportional: Bool
+    }
+
     private var isLiveResizing = false
     private var isProportionalScaleLiveResize = false
     private var proportionalResizeAxis: ProportionalResizeDragAxis = .unknown
     private var proportionalScaleFactor: CGFloat?
+    private var capsuleMaximizeSnapshot: CapsuleMaximizeSnapshot?
     private var isApplyingProgrammaticFrame = false
     private var lastRemoteResizeSentAt: CFAbsoluteTime = 0
     private var lastUserResizeEndedAt: CFAbsoluteTime = 0
@@ -160,6 +167,9 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         }
         interactiveView.onSendWindowsQuickKey = { [weak self] action in
             self?.sendWindowsQuickKey(action)
+        }
+        interactiveView.onTitlebarDoubleClicked = { [weak self] proportional in
+            self?.toggleCapsuleMaximize(proportional: proportional)
         }
         if renderer.onRequestKeyframe == nil {
             renderer.onRequestKeyframe = { [weak self] in
@@ -241,6 +251,9 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
             }
             barView.onSendWindowsQuickKey = { [weak self] action in
                 self?.sendWindowsQuickKey(action)
+            }
+            barView.onDoubleClicked = { [weak self] proportional in
+                self?.toggleCapsuleMaximize(proportional: proportional)
             }
 
             let panel = NSPanel(
@@ -467,6 +480,7 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
     func windowWillStartLiveResize(_ notification: Notification) {
         guard !isFloatingPopover else { return }
         isLiveResizing = true
+        capsuleMaximizeSnapshot = nil
         proportionalResizeAxis = .unknown
         settleAspectTask?.cancel()
         settleAspectTask = nil
@@ -611,6 +625,10 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         // After giving Host ~280ms to resize and send updated frames, check whether Host matched our size.
         // If Host hit its max (already maximized) or min size (or is non-resizable), snap local preview
         // window to the remote aspect ratio so pure zoomed/scaled preview never looks distorted.
+        scheduleAspectSettleFallback(centerInVisibleFrame: false)
+    }
+
+    private func scheduleAspectSettleFallback(centerInVisibleFrame: Bool) {
         settleAspectTask?.cancel()
         settleAspectTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(280))
@@ -626,22 +644,132 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
             let localAspect = local.width / max(1, local.height)
             guard abs(localAspect - remoteAspect) > 0.015 else { return }
 
-            // Preserve width (or fit height to screen) and keep the top-left anchor stable.
+            let visible = (win.screen ?? NSScreen.main)?.visibleFrame
             var fittedW = local.width
             var fittedH = round(fittedW / remoteAspect)
-            if let visible = (win.screen ?? NSScreen.main)?.visibleFrame {
-                let maxH = max(200, visible.height - 20)
+            if let visible {
+                let maxW = centerInVisibleFrame ? visible.width : max(200, visible.width - 20)
+                let maxH = centerInVisibleFrame ? visible.height : max(200, visible.height - 20)
+                if fittedW > maxW {
+                    fittedW = maxW
+                    fittedH = round(fittedW / remoteAspect)
+                }
                 if fittedH > maxH {
                     fittedH = maxH
                     fittedW = round(fittedH * remoteAspect)
                 }
             }
-            let topY = win.frame.maxY
-            let newFrame = NSRect(x: win.frame.minX, y: topY - fittedH, width: fittedW, height: fittedH)
+            let newFrame: NSRect
+            if centerInVisibleFrame, let visible {
+                let cx = round(visible.minX + (visible.width - fittedW) / 2)
+                let cy = round(visible.minY + (visible.height - fittedH) / 2)
+                newFrame = NSRect(x: cx, y: cy, width: fittedW, height: fittedH)
+            } else {
+                let topY = win.frame.maxY
+                newFrame = NSRect(x: win.frame.minX, y: topY - fittedH, width: fittedW, height: fittedH)
+            }
             self.isApplyingProgrammaticFrame = true
             win.setFrame(newFrame, display: true, animate: true)
             self.isApplyingProgrammaticFrame = false
+            self.repositionDetachedBar()
         }
+    }
+
+    private func toggleCapsuleMaximize(proportional: Bool) {
+        guard !isFloatingPopover, let win = window, currentWindowID != 0 else { return }
+        if win.styleMask.contains(.fullScreen) {
+            win.toggleFullScreen(nil)
+            return
+        }
+
+        settleAspectTask?.cancel()
+        settleAspectTask = nil
+        lastUserResizeEndedAt = CFAbsoluteTimeGetCurrent()
+
+        if let snapshot = capsuleMaximizeSnapshot {
+            capsuleMaximizeSnapshot = nil
+            var targetFrame = snapshot.restoreFrame
+            if let visible = (win.screen ?? NSScreen.main)?.visibleFrame {
+                let w = min(targetFrame.width, visible.width)
+                let h = min(targetFrame.height, visible.height)
+                let x = min(max(targetFrame.minX, visible.minX), max(visible.minX, visible.maxX - w))
+                let y = min(max(targetFrame.minY, visible.minY), max(visible.minY, visible.maxY - h))
+                targetFrame = NSRect(x: round(x), y: round(y), width: round(w), height: round(h))
+            }
+
+            isApplyingProgrammaticFrame = true
+            win.setFrame(targetFrame, display: true, animate: true)
+            isApplyingProgrammaticFrame = false
+
+            proportionalScaleFactor = snapshot.restoreProportionalScale
+            if snapshot.wasProportional {
+                let restoredScale = snapshot.restoreProportionalScale ?? 1.0
+                interactiveView.showScaleBadge(scale: restoredScale, autoHideAfter: 0.75)
+            } else {
+                interactiveView.hideScaleBadgeImmediately()
+                if currentWindowID != MultiWindowCaptureManager.fullDesktopWindowID {
+                    bridge.sendResizeWindow(
+                        windowID: currentWindowID,
+                        width: Float(targetFrame.width),
+                        height: Float(targetFrame.height)
+                    )
+                }
+            }
+            repositionDetachedBar()
+            onWindowMovedByUser?()
+            return
+        }
+
+        guard let visible = (win.screen ?? NSScreen.main)?.visibleFrame else { return }
+        let isFullDesktop = currentWindowID == MultiWindowCaptureManager.fullDesktopWindowID
+        let useProportionalFit = proportional || isFullDesktop
+        capsuleMaximizeSnapshot = CapsuleMaximizeSnapshot(
+            restoreFrame: win.frame,
+            restoreProportionalScale: proportionalScaleFactor,
+            wasProportional: useProportionalFit
+        )
+
+        let targetFrame: NSRect
+        if useProportionalFit {
+            let remote = interactiveView.remoteLogicalSize
+            if remote.width > 10, remote.height > 10 {
+                let scale = min(visible.width / remote.width, visible.height / remote.height)
+                let fittedW = max(160, floor(remote.width * scale))
+                let fittedH = max(100, floor(remote.height * scale))
+                let x = round(visible.minX + (visible.width - fittedW) / 2)
+                let y = round(visible.minY + (visible.height - fittedH) / 2)
+                targetFrame = NSRect(x: x, y: y, width: fittedW, height: fittedH)
+                proportionalScaleFactor = abs(scale - 1.0) <= 0.015 ? nil : scale
+                if proportional {
+                    interactiveView.showScaleBadge(scale: scale, autoHideAfter: 0.9)
+                } else {
+                    interactiveView.hideScaleBadgeImmediately()
+                }
+            } else {
+                targetFrame = visible
+                proportionalScaleFactor = nil
+                interactiveView.hideScaleBadgeImmediately()
+            }
+        } else {
+            targetFrame = visible
+            proportionalScaleFactor = nil
+            interactiveView.hideScaleBadgeImmediately()
+        }
+
+        isApplyingProgrammaticFrame = true
+        win.setFrame(targetFrame, display: true, animate: true)
+        isApplyingProgrammaticFrame = false
+
+        if !useProportionalFit && !isFullDesktop {
+            bridge.sendResizeWindow(
+                windowID: currentWindowID,
+                width: Float(targetFrame.width),
+                height: Float(targetFrame.height)
+            )
+            scheduleAspectSettleFallback(centerInVisibleFrame: true)
+        }
+        repositionDetachedBar()
+        onWindowMovedByUser?()
     }
 
     func configureFloatingPopover(isFloating: Bool, isOverlayPreview: Bool) {
@@ -654,6 +782,7 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         }
         win.hidesOnDeactivate = isFloating
         if isFloating {
+            capsuleMaximizeSnapshot = nil
             teardownDetachedBar()
             // Secondary hover preview popovers (e.g. WeChat sticker hover preview above the emoji picker)
             // sit at `.popUpMenu` level (above `.floating`) and ignore local mouse events so hovering inside
@@ -736,6 +865,7 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         detachedBarView?.setFullDesktopMode(windowID == MultiWindowCaptureManager.fullDesktopWindowID)
         if windowIDChanged {
             proportionalScaleFactor = nil
+            capsuleMaximizeSnapshot = nil
             interactiveView.hideScaleBadgeImmediately()
             syncSystemShortcutTapState()
         }
@@ -768,15 +898,21 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
                 )
                 win.setFrame(clamped, display: true)
             } else if let visible = (win.screen ?? NSScreen.main)?.visibleFrame {
-                let maxW = max(320, visible.width - 40)
-                let maxH = max(240, visible.height - 40)
+                let isCapsuleMaximized = capsuleMaximizeSnapshot != nil
+                let maxW = isCapsuleMaximized ? visible.width : max(320, visible.width - 40)
+                let maxH = isCapsuleMaximized ? visible.height : max(240, visible.height - 40)
                 if targetW > maxW || targetH > maxH {
                     let scale = min(maxW / targetW, maxH / targetH)
                     targetW = floor(targetW * scale)
                     targetH = floor(targetH * scale)
                 }
-                let clampedX = min(max(win.frame.origin.x, visible.minX + 16), visible.maxX - targetW - 16)
-                let clampedY = min(max(win.frame.origin.y, visible.minY + 16), visible.maxY - targetH - 16)
+                let margin: CGFloat = isCapsuleMaximized ? 0 : 16
+                let clampedX = isCapsuleMaximized
+                    ? round(visible.minX + (visible.width - targetW) / 2)
+                    : min(max(win.frame.origin.x, visible.minX + margin), visible.maxX - targetW - margin)
+                let clampedY = isCapsuleMaximized
+                    ? round(visible.minY + (visible.height - targetH) / 2)
+                    : min(max(win.frame.origin.y, visible.minY + margin), visible.maxY - targetH - margin)
                 win.setFrame(NSRect(x: clampedX, y: clampedY, width: targetW, height: targetH), display: true)
             } else {
                 win.setContentSize(NSSize(width: targetW, height: targetH))
@@ -957,6 +1093,7 @@ final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSD
     var onToggleDockBar: (() -> Void)?
     var onToggleShortcutCapture: (() -> Void)?
     var onSendWindowsQuickKey: ((WindowsQuickKeyAction) -> Void)?
+    var onTitlebarDoubleClicked: ((Bool) -> Void)?
     var isHoverBarSuppressed: Bool = false {
         didSet {
             if isHoverBarSuppressed {
@@ -1088,6 +1225,9 @@ final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSD
         }
         hoverBar.onSendWindowsQuickKey = { [weak self] action in
             self?.onSendWindowsQuickKey?(action)
+        }
+        hoverBar.onDoubleClicked = { [weak self] proportional in
+            self?.onTitlebarDoubleClicked?(proportional)
         }
         addSubview(hoverBar)
     }
@@ -1828,6 +1968,7 @@ private final class HoverTitlebarView: NSVisualEffectView {
     var onToggleDockClicked: (() -> Void)?
     var onToggleShortcutCaptureClicked: (() -> Void)?
     var onSendWindowsQuickKey: ((WindowsQuickKeyAction) -> Void)?
+    var onDoubleClicked: ((Bool) -> Void)?
 
     init() {
         super.init(frame: .zero)
@@ -2138,6 +2279,12 @@ private final class HoverTitlebarView: NSVisualEffectView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let proportional = flags.contains(.command) || flags.contains(.control)
+            onDoubleClicked?(proportional)
+            return
+        }
         guard let targetWin = dragTargetWindow, targetWin !== self.window else {
             window?.performDrag(with: event)
             return
@@ -2154,6 +2301,9 @@ private final class HoverTitlebarView: NSVisualEffectView {
                 return
             }
             let cur = NSEvent.mouseLocation
+            if abs(cur.x - startMouse.x) <= 1, abs(cur.y - startMouse.y) <= 1 {
+                return
+            }
             let newOrigin = NSPoint(
                 x: startOrigin.x + (cur.x - startMouse.x),
                 y: startOrigin.y + (cur.y - startMouse.y)
