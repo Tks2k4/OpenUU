@@ -4,6 +4,42 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.13.0-exp.1] - 2026-12-21 (Beta Pre-release)
+
+### English
+
+**Beta preview of Remote File Manager & Remote Terminal** — fully compatible with LAN direct, IPv6, Tailscale (`tsnet`), `iroh` P2P, `iroh` Relay, Cloudflare Edge Relay, and WebRTC P2P sessions.
+
+#### 1. Remote File Manager & Bidirectional Resumable File Transfer
+- **Unified Host-side File Service (`openuu-core`).** Added `FsRequest` / `FsResponse` RPCs (`get_roots`, `list_dir`, `stat`, `mkdir`, `rename`, `delete`, `preview`, `download`, `cancel_transfer`) with path canonicalization, root-delete protection, and optional restricted-root sandboxing.
+- **Bidirectional Resumable Streaming (`StreamType::FileTransfer`).** Added dedicated low-priority (`-1`) QUIC streaming with byte-offset resume (`offset`), atomic `.openuu.part` commits, cancellation, and **relay-aware pacing** (~384 KiB/s when sharing an `iroh-relay` with active desktop video, full speed on LAN/P2P or headless relay).
+- **macOS & Web UI.** Standalone native SwiftUI File Manager window on macOS and interactive File Manager overlay in OpenUU Web with drag-and-drop upload, download, Quick Look inline preview (text/code/images), transfer queue with P2P/Relay link badge, and one-click **"Open Terminal Here"**.
+
+#### 2. Remote Terminal (PTY / ConPTY) with Credit-Based Flow Control
+- **Cross-Platform Host PTY (`openuu-core`).** Zero-external-dependency native POSIX PTY on macOS & Linux (`posix_openpt` / `TIOCSWINSZ`) and native ConPTY on Windows (`CreatePseudoConsole`), automatically terminating child shells on session disconnect.
+- **Credit-Based Backpressure.** Each terminal session uses a 256 KiB credit window (`TermFlowCredit`) so heavy stdout (`find /`, `yes`) never head-of-line blocks mouse, keyboard, or control frames on QUIC or WebRTC DataChannels.
+- **macOS & Web UI.** Multi-tab Remote Terminal with font zoom, drag-file-to-upload into current `cwd`, **"Open in File Manager"** synergy, and a mobile Snug terminal accessory key bar (`ESC`, `TAB`, sticky `CTRL`/`ALT`, `Ctrl+C`, arrows, symbols, quick commands) on OpenUU Web.
+
+#### 3. Host Security & Permissions
+- **Independent Host Policy Toggles.** Added persisted `allow_remote_files` (default on) and `allow_remote_terminal` (**default off**, explicit opt-in) settings in `identity.json` and macOS **Security & Permissions**, advertised in `HelloAck` and applied live without restarting the host.
+
+### 简体中文
+
+**「远程文件管理」与「远程终端」Beta 预览版** —— 全链路原生兼容局域网直连、IPv6、Tailscale (`tsnet`)、iroh P2P、自建/Cloudflare 中继与 WebRTC P2P，且支持无画面直连（无需录屏权限即可单独浏览文件或操作终端）。
+
+#### 1. 远程文件管理与双向断点续传
+- **核心统一文件服务（`openuu-core`）。** 新增 `FsRequest` / `FsResponse` 控制协议（根目录/盘符、目录浏览、创建目录、重命名、删除、轻量预览、下载与取消），内置路径规范化、根目录删除保护与可选目录沙盒限制。
+- **双向流式文件传输（`StreamType::FileTransfer`）。** 支持任意大小文件双向传输、基于 `offset` 的断点续传、`.openuu.part` 原子落盘与取消；使用最低 QUIC 优先级（`-1`），并在**中继模式且同时传输视频画面时自动温和限速**，避免抢占远控画质，局域网与 P2P 全速跑满。
+- **macOS 原生窗口 & 网页版界面。** macOS 会话栏一键打开独立「文件管理」窗口，网页版顶栏与空画布页同步提供入口；支持拖拽上传、下载、文本/代码/图片免下载 Quick Look 预览、底部传输队列（含 P2P/中继徽标）及**「在此打开终端」**联动。
+
+#### 2. 远程终端（PTY / ConPTY）与信用窗口流控
+- **跨平台原生 PTY 后端（`openuu-core`）。** macOS / Linux 采用原生 POSIX PTY，Windows 采用原生 ConPTY，零新增外部依赖；断开连接自动清理全部子 Shell 进程。
+- **Credit-based 窗口流控。** 每个终端独立维护 256 KiB 信用窗口（`TermFlowCredit`），即使远端刷屏输出也不会阻塞鼠标、键盘和控制心跳，兼容所有 QUIC / 中继 / WebRTC 通道。
+- **macOS 原生窗口 & 网页版界面。** 支持多标签页、字号缩放、清屏、拖文件进终端上传至当前目录、**「在文件管理中打开」**联动；网页版移动端内置 Snug 扩展按键条（`ESC / TAB / CTRL 锁定 / ALT / Ctrl+C / 方向键 / 常用符号 / 快捷命令`）。
+
+#### 3. 被控端安全与权限开关
+- **独立安全开关。** 新增 `允许远程文件管理`（默认开启）与 `允许远程终端`（**默认关闭，需显式开启**）持久化策略，在 macOS「安全与权限」页支持热切换立即生效。
+
 ## [v0.12.5] - 2026-12-21
 
 ### English

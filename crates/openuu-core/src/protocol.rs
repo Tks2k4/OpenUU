@@ -19,6 +19,7 @@ pub enum StreamType {
     Video = 0x01,
     Audio = 0x02,
     Blob = 0x03,
+    FileTransfer = 0x04,
 }
 
 impl TryFrom<u8> for StreamType {
@@ -29,6 +30,7 @@ impl TryFrom<u8> for StreamType {
             0x01 => Ok(Self::Video),
             0x02 => Ok(Self::Audio),
             0x03 => Ok(Self::Blob),
+            0x04 => Ok(Self::FileTransfer),
             other => Err(OpenUUError::Protocol(format!("unknown stream type: {other}"))),
         }
     }

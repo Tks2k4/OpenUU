@@ -59,6 +59,19 @@ message ControlEnvelope {
 
     // Passive, optional video delivery feedback. Older peers ignore this field.
     RelayDelivery relay_delivery = 69;
+
+    // 11. Remote File Manager & Bidirectional Resumable File Transfer
+    FsRequest fs_req = 70;
+    FsResponse fs_resp = 71;
+    FileTransferProgress file_transfer_progress = 72;
+
+    // 12. Remote Terminal (PTY / ConPTY) with Credit-Based Flow Control
+    TermOpenRequest term_open = 73;
+    TermOpenResponse term_open_resp = 74;
+    TermData term_data = 75;
+    TermResize term_resize = 76;
+    TermClose term_close = 77;
+    TermFlowCredit term_credit = 78;
   }
 }
 
@@ -91,6 +104,10 @@ message HelloAck {
   string device_name = 4;
   string os = 5;
   string public_key = 6;       // Host Ed25519 EndpointId or TLS cert SHA-256 fingerprint
+  bool supports_files = 7;     // Host supports Remote File Manager RPCs & bidirectional file transfer
+  bool supports_terminal = 8;  // Host supports Remote Terminal (PTY / ConPTY)
+  bool files_enabled = 9;      // Host local security policy currently allows remote file management
+  bool terminal_enabled = 10;  // Host local security policy currently allows remote terminal
 }
 
 message AppWindowBrief {
@@ -364,4 +381,181 @@ message HostScreenPowerState {
   bool physical_lan = 3;       // true when Host verified direct physical LAN connection
   bool screen_off_active = 4;  // current physical display panel off state
   string status_hint = 5;      // "ok", "disabled_on_host", "lan_only", "unsupported", "failed"
+}
+
+// ============================================================================
+// 11. Remote File Manager & Bidirectional Resumable File Transfer
+// ============================================================================
+
+message FsRootEntry {
+  string label = 1;            // e.g. "Home", "Desktop", "Downloads", "C:\\"
+  string path = 2;             // Canonical absolute path on Host
+  string kind = 3;             // "home", "desktop", "downloads", "documents", "drive", "root", "custom"
+}
+
+message FsEntry {
+  string name = 1;
+  string path = 2;
+  bool is_dir = 3;
+  bool is_symlink = 4;
+  uint64 size = 5;
+  uint64 modified_ms = 6;
+  bool readonly = 7;
+}
+
+message FsGetRootsReq {}
+
+message FsListDirReq {
+  string path = 1;             // Empty = default home / restricted root
+  bool show_hidden = 2;
+}
+
+message FsStatReq {
+  string path = 1;
+}
+
+message FsMkdirReq {
+  string path = 1;
+}
+
+message FsRenameReq {
+  string from_path = 1;
+  string to_path = 2;
+}
+
+message FsDeleteReq {
+  string path = 1;
+  bool recursive = 2;
+}
+
+message FsPreviewReq {
+  string path = 1;
+  uint32 max_bytes = 2;        // Capped server-side (e.g. 512 KiB)
+}
+
+message FsDownloadReq {
+  string transfer_id = 1;
+  string path = 2;
+  uint64 offset = 3;           // Byte offset for resumable downloads
+  uint64 max_bytes = 4;        // 0 = until EOF
+}
+
+message FsCancelTransferReq {
+  string transfer_id = 1;
+}
+
+message FsRequest {
+  uint64 req_id = 1;
+  oneof op {
+    FsGetRootsReq get_roots = 2;
+    FsListDirReq list_dir = 3;
+    FsStatReq stat = 4;
+    FsMkdirReq mkdir = 5;
+    FsRenameReq rename = 6;
+    FsDeleteReq delete = 7;
+    FsPreviewReq preview = 8;
+    FsDownloadReq download = 9;
+    FsCancelTransferReq cancel_transfer = 10;
+  }
+}
+
+message FsRootsResp {
+  string home_path = 1;
+  string path_separator = 2;   // "/" or "\\"
+  string host_os = 3;
+  bool restricted_root = 4;
+  repeated FsRootEntry roots = 5;
+}
+
+message FsListDirResp {
+  string path = 1;
+  string parent_path = 2;      // Empty when at root boundary
+  repeated FsEntry entries = 3;
+}
+
+message FsStatResp {
+  FsEntry entry = 1;
+}
+
+message FsPreviewResp {
+  string path = 1;
+  string mime_type = 2;
+  bytes data = 3;
+  bool truncated = 4;
+  uint64 total_size = 5;
+}
+
+message FsTransferAck {
+  string transfer_id = 1;
+  uint64 total_size = 2;
+  uint64 accepted_offset = 3;
+}
+
+message FsResponse {
+  uint64 req_id = 1;
+  bool ok = 2;
+  string error = 3;
+  oneof result {
+    FsRootsResp roots = 4;
+    FsListDirResp list_dir = 5;
+    FsStatResp stat = 6;
+    FsPreviewResp preview = 7;
+    FsTransferAck transfer_ack = 8;
+  }
+}
+
+message FileTransferProgress {
+  string transfer_id = 1;
+  uint32 direction = 2;        // 0 = Upload (Client -> Host), 1 = Download (Host -> Client)
+  string remote_path = 3;
+  string filename = 4;
+  uint64 total_bytes = 5;
+  uint64 transferred_bytes = 6;
+  uint64 offset = 7;
+  uint32 state = 8;            // 0 = COMPLETED, 1 = STARTED, 2 = PROGRESS, 3 = FAILED, 4 = CANCELLED
+  string error = 9;
+  string link_mode = 10;       // "lan", "p2p", "relay", "webrtc"
+}
+
+// ============================================================================
+// 12. Remote Terminal (PTY / ConPTY) with Credit-Based Flow Control
+// ============================================================================
+
+message TermOpenRequest {
+  uint32 term_id = 1;
+  uint32 cols = 2;
+  uint32 rows = 3;
+  string shell = 4;            // Optional explicit shell path; empty = Host default login shell
+  string cwd = 5;              // Optional initial working directory; empty = Host home dir
+}
+
+message TermOpenResponse {
+  uint32 term_id = 1;
+  bool ok = 2;
+  string error = 3;
+  string shell_name = 4;
+  string cwd = 5;
+}
+
+message TermData {
+  uint32 term_id = 1;
+  bytes data = 2;
+  uint64 seq = 3;
+}
+
+message TermResize {
+  uint32 term_id = 1;
+  uint32 cols = 2;
+  uint32 rows = 3;
+}
+
+message TermClose {
+  uint32 term_id = 1;
+  int32 exit_code = 2;
+  string reason = 3;
+}
+
+message TermFlowCredit {
+  uint32 term_id = 1;
+  uint32 credit_bytes = 2;
 }

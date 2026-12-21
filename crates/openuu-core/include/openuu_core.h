@@ -138,6 +138,16 @@ int32_t openuu_remove_trusted_peer(OpenUURuntime *rt, const char *device_id);
 /// Persisted in `identity.json`. Returns 0 on success.
 int32_t openuu_set_require_pin_always(OpenUURuntime *rt, bool require_pin_always);
 
+/// Updates and persists Host-side remote file manager & remote terminal policy in `identity.json`
+/// and applies it immediately to any active Host session.
+/// Pass NULL or empty string for `remote_files_root` to allow full user filesystem access.
+int32_t openuu_set_remote_tool_policy(
+    OpenUURuntime *rt,
+    bool allow_remote_files,
+    bool allow_remote_terminal,
+    const char *remote_files_root
+);
+
 /// Revokes inbound passwordless authorization (`allow_inbound`) for all trusted peers on this Host.
 /// Returns the number of revoked peers (>= 0) on success, or negative on error.
 int32_t openuu_revoke_all_inbound_trust(OpenUURuntime *rt);
@@ -385,6 +395,67 @@ int32_t openuu_send_file_blob(
 
 /// Cancel an in-flight incoming QUIC Blob Stream by its blob_id (aborts QUIC stream and cleans partial file).
 int32_t openuu_cancel_file_blob(const char *blob_id);
+
+/// Send a JSON-encoded Remote File Manager RPC (`get_roots`, `list_dir`, `stat`, `mkdir`, `rename`, `delete`, `preview`).
+int32_t openuu_fs_request_json(OpenUURuntime *rt, const char *req_json);
+
+/// Stream a local file upload to the remote Host (`StreamType::FileTransfer`, resumable at `offset`, relay-paced).
+int32_t openuu_fs_upload_file(
+    OpenUURuntime *rt,
+    const char *transfer_id,
+    const char *local_path,
+    const char *remote_path,
+    uint64_t offset
+);
+
+/// Request a resumable file download from the remote Host into `local_dest_path` (or Downloads dir if NULL/empty).
+int32_t openuu_fs_download_file(
+    OpenUURuntime *rt,
+    uint64_t req_id,
+    const char *transfer_id,
+    const char *remote_path,
+    const char *local_dest_path,
+    uint64_t offset
+);
+
+/// Cancel an in-flight bidirectional file transfer on both Client and Host.
+int32_t openuu_fs_cancel_transfer(OpenUURuntime *rt, const char *transfer_id);
+
+/// Open an interactive remote terminal (PTY / ConPTY) on the connected Host.
+int32_t openuu_term_open(
+    OpenUURuntime *rt,
+    uint32_t term_id,
+    uint32_t cols,
+    uint32_t rows,
+    const char *shell,
+    const char *cwd
+);
+
+/// Write raw stdin bytes to an active remote terminal.
+int32_t openuu_term_write(
+    OpenUURuntime *rt,
+    uint32_t term_id,
+    const uint8_t *data,
+    size_t data_len
+);
+
+/// Resize an active remote terminal (cols x rows).
+int32_t openuu_term_resize(
+    OpenUURuntime *rt,
+    uint32_t term_id,
+    uint32_t cols,
+    uint32_t rows
+);
+
+/// Close an active remote terminal and terminate its Host shell.
+int32_t openuu_term_close(OpenUURuntime *rt, uint32_t term_id);
+
+/// Return flow-control credit bytes to the Host PTY after rendering `TermData`.
+int32_t openuu_term_send_credit(
+    OpenUURuntime *rt,
+    uint32_t term_id,
+    uint32_t credit_bytes
+);
 
 /// Request list of running apps/windows from Host (Client -> Host).
 int32_t openuu_request_app_list(OpenUURuntime *rt);

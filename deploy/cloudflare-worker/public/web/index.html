@@ -7,11 +7,11 @@
   <meta name="theme-color" content="#0e0e10" />
   <meta name="color-scheme" content="dark" />
   <meta name="description" content="OpenUU Web Client — zero-install browser remote control with WebRTC P2P direct upgrade, WebCodecs hardware decoding, and independent pop-out windows." />
-  <link rel="manifest" href="./manifest.webmanifest?v=0.12.5" />
+  <link rel="manifest" href="./manifest.webmanifest?v=0.13.0-exp.1" />
   <link rel="icon" href="/favicon.ico" sizes="48x48" />
   <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
   <link rel="apple-touch-icon" sizes="192x192" href="/assets/logo-192.png" />
-  <link rel="stylesheet" href="./styles.css?v=0.12.5" />
+  <link rel="stylesheet" href="./styles.css?v=0.13.0-exp.1" />
 </head>
 <body>
   <!-- ======================================================================
@@ -24,7 +24,7 @@
         <span>OpenUU Web</span>
       </a>
       <span class="ver-badge-group">
-        <span class="ver-num">v0.12.5</span>
+        <span class="ver-num">v0.13.0-exp.1</span>
         <span class="beta-tag">BETA</span>
       </span>
     </div>
@@ -84,6 +84,14 @@
           <span id="mute-host-label" class="tb-label" data-i18n="muteHostOff">被控端外放中</span>
         </button>
         <span class="tb-sep" aria-hidden="true"></span>
+        <button type="button" id="btn-remote-files" class="btn btn-ghost tb-btn tb-compact" title="远程文件管理">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6.5A2 2 0 0 1 5.5 4.5h4l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>
+          <span class="tb-label">文件管理</span>
+        </button>
+        <button type="button" id="btn-remote-terminal" class="btn btn-ghost tb-btn tb-compact" title="远程终端">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7.5 10l3 2.5-3 2.5M12.5 15h4"/></svg>
+          <span class="tb-label">远程终端</span>
+        </button>
         <button type="button" id="btn-clipboard-sync" class="btn btn-ghost tb-btn tb-compact" data-i18n-title="clipboardSync">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="3" width="7" height="4" rx="1"/><path d="M15.5 5H17a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h1.5"/><path d="M9 12.5h6M9 16h4"/></svg>
           <span class="tb-label" data-i18n="clipboardSync">同步剪贴板</span>
@@ -284,6 +292,10 @@
           </div>
           <h2 data-i18n="emptyStageTitle">已连接，选择左侧应用或整屏桌面开始控制</h2>
           <p data-i18n="emptyStageSub">点击任意应用右侧的拆出图标，可直接把远端软件拆成独立的本机系统窗口并排使用。</p>
+          <div class="empty-quick-tools">
+            <button type="button" id="btn-empty-files" class="btn btn-secondary btn-xs">📁 打开远程文件管理</button>
+            <button type="button" id="btn-empty-terminal" class="btn btn-secondary btn-xs">⌨️ 打开远程终端</button>
+          </div>
         </div>
 
         <div id="canvas-host" class="canvas-host" hidden>
@@ -350,6 +362,6 @@
 
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="./app.js?v=0.12.5"></script>
+  <script type="module" src="./app.js?v=0.13.0-exp.1"></script>
 </body>
 </html>

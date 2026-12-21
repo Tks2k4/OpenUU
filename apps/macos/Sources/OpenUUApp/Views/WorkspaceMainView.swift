@@ -1018,6 +1018,20 @@ private struct ActiveSessionQuickPanel: View {
                 }
                 .controlSize(.small)
                 .disabled(!session.phase.isConnected)
+                Button {
+                    session.openFileManager()
+                } label: {
+                    Label("文件", systemImage: "folder")
+                }
+                .controlSize(.small)
+                .disabled(!session.phase.isConnected)
+                Button {
+                    session.openRemoteTerminal()
+                } label: {
+                    Label("终端", systemImage: "terminal")
+                }
+                .controlSize(.small)
+                .disabled(!session.phase.isConnected)
                 Button(session.phase.isConnecting ? L10n.t("btn.cancel_connect") : L10n.t("btn.disconnect")) {
                     onDisconnect()
                 }

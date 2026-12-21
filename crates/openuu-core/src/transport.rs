@@ -647,6 +647,62 @@ fn burst_mbps(bytes: usize, elapsed: Duration) -> f64 {
 type DiagWaiterMap =
     Arc<std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<pb::DiagProbeResponse>>>>;
 
+/// Host-side policy controlling remote file manager and remote terminal access.
+#[derive(Debug, Clone)]
+pub struct HostToolPolicy {
+    pub allow_files: bool,
+    pub allow_terminal: bool,
+    pub files_root: String,
+}
+
+impl Default for HostToolPolicy {
+    fn default() -> Self {
+        Self {
+            allow_files: true,
+            allow_terminal: false,
+            files_root: String::new(),
+        }
+    }
+}
+
+impl HostToolPolicy {
+    pub fn from_identity(id: &DeviceIdentity) -> Self {
+        Self {
+            allow_files: id.allow_remote_files,
+            allow_terminal: id.allow_remote_terminal,
+            files_root: id.remote_files_root.clone(),
+        }
+    }
+
+    pub fn to_fs_policy(&self) -> crate::fs_service::FsPolicy {
+        crate::fs_service::FsPolicy::from_identity_fields(self.allow_files, &self.files_root)
+    }
+}
+
+static DOWNLOAD_DEST_REGISTRY: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, PathBuf>>,
+> = std::sync::OnceLock::new();
+
+/// Register a local save path for an upcoming Host->Client `FileTransfer` download by `transfer_id`.
+pub fn register_download_destination(transfer_id: &str, local_path: PathBuf) {
+    let map = DOWNLOAD_DEST_REGISTRY.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(mut g) = map.lock() {
+        g.insert(transfer_id.to_string(), local_path);
+    }
+}
+
+fn take_download_destination(transfer_id: &str) -> Option<PathBuf> {
+    DOWNLOAD_DEST_REGISTRY
+        .get()
+        .and_then(|m| m.lock().ok())
+        .and_then(|mut g| g.remove(transfer_id))
+}
+
+/// Cancel an in-flight bidirectional file transfer (`StreamType::FileTransfer`) by `transfer_id`.
+pub fn cancel_file_transfer(transfer_id: &str) {
+    cancel_incoming_blob(transfer_id);
+}
+
 /// A live multiplexed QUIC session (used symmetrically by both Host and Client over LAN Quinn or WAN Iroh),
 /// with optional transparent WebRTC P2P data-plane upgrade (`str0m`) for browser clients.
 pub struct PeerSession {
@@ -659,6 +715,7 @@ pub struct PeerSession {
     video_in_tx: video_queue::Sender,
     audio_in_tx: mpsc::Sender<Bytes>,
     host_diag: Arc<std::sync::RwLock<HostDiagSnapshot>>,
+    host_tool_policy: Arc<std::sync::RwLock<HostToolPolicy>>,
     diag_waiters: DiagWaiterMap,
     next_diag_probe_id: std::sync::atomic::AtomicU64,
     peer_os: String,
@@ -1177,6 +1234,48 @@ impl PeerSession {
         Ok(())
     }
 
+    pub fn set_host_tool_policy(&self, policy: HostToolPolicy) {
+        if let Ok(mut g) = self.host_tool_policy.write() {
+            *g = policy;
+        }
+    }
+
+    pub fn link_mode_label(&self) -> &'static str {
+        if self.is_webrtc_p2p_active() {
+            return "webrtc";
+        }
+        match self.link_telemetry().mode {
+            LinkMode::Lan => "lan",
+            LinkMode::WanDirect => "p2p",
+            LinkMode::WanRelay => "relay",
+        }
+    }
+
+    /// Stream a local file to the remote Host over a dedicated `StreamType::FileTransfer (0x04)`
+    /// QUIC unidirectional stream (priority -1, resumable at `offset`, relay-aware pacing).
+    pub async fn send_file_transfer_upload(
+        &self,
+        transfer_id: String,
+        local_path: PathBuf,
+        remote_path: String,
+        offset: u64,
+    ) -> Result<()> {
+        let link_mode = self.link_mode_label().to_string();
+        send_file_transfer_stream(
+            &self.backend,
+            &self.host_diag,
+            &self.control_in_tx,
+            0, // Upload: Client -> Host
+            transfer_id,
+            local_path,
+            remote_path,
+            offset,
+            0,
+            link_mode,
+        )
+        .await
+    }
+
     pub fn close(&self) {
         if let Ok(mut guard) = self.webrtc_bridge.write() {
             if let Some(h) = guard.take() {
@@ -1454,6 +1553,10 @@ async fn complete_host_handshake(
                 device_name: String::new(),
                 os: String::new(),
                 public_key: String::new(),
+                supports_files: false,
+                supports_terminal: false,
+                files_enabled: false,
+                terminal_enabled: false,
             })),
         };
         let _ = ctrl_tx.write_all(&encode_control(&ack)?).await;
@@ -1543,6 +1646,10 @@ async fn complete_host_handshake(
                 String::new()
             },
             public_key: host_proof,
+            supports_files: pin_ok && crate::fs_service::supports_remote_files(),
+            supports_terminal: pin_ok && crate::pty_service::supports_remote_terminal(),
+            files_enabled: pin_ok && host_identity.allow_remote_files,
+            terminal_enabled: pin_ok && host_identity.allow_remote_terminal,
         })),
     };
     ctrl_tx.write_all(&encode_control(&ack)?).await?;
@@ -1563,10 +1670,13 @@ async fn complete_host_handshake(
     }
 
     let is_web_peer = hello.os.eq_ignore_ascii_case("web");
+    let host_policy = HostToolPolicy::from_identity(host_identity);
     let (session, channels) = spawn_session_loops(
         guard.take(),
         ctrl_tx,
         ctrl_rx,
+        true,
+        host_policy,
         is_web_peer,
         hello.os.clone(),
         hello.device_name.clone(),
@@ -2081,6 +2191,8 @@ async fn complete_client_handshake(
         ctrl_tx,
         ctrl_rx,
         false,
+        HostToolPolicy::default(),
+        false,
         ack.os.clone(),
         ack.device_name.clone(),
         ack.device_id.clone(),
@@ -2092,6 +2204,8 @@ fn spawn_session_loops(
     backend: SessionBackend,
     mut control_tx: BackendSendStream,
     mut control_rx: BackendRecvStream,
+    is_host: bool,
+    initial_host_policy: HostToolPolicy,
     is_web_host_peer: bool,
     peer_os: String,
     peer_name: String,
@@ -2107,8 +2221,291 @@ fn spawn_session_loops(
         Arc::new(std::sync::RwLock::new(None));
     let host_diag: Arc<std::sync::RwLock<HostDiagSnapshot>> =
         Arc::new(std::sync::RwLock::new(HostDiagSnapshot::default()));
+    let host_tool_policy: Arc<std::sync::RwLock<HostToolPolicy>> =
+        Arc::new(std::sync::RwLock::new(initial_host_policy));
     let diag_waiters: DiagWaiterMap =
         Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+
+    // On Host sessions, route BOTH QUIC control messages AND WebRTC `openuu-ctrl` messages
+    // through a single unified dispatcher that handles `FsRequest` and `Term*` directly inside
+    // `openuu-core`, ensuring 100% parity across LAN, P2P, Tailscale, Relay, and WebRTC.
+    let inbound_ctrl_tx = if is_host {
+        let (dispatch_tx, mut dispatch_rx) = mpsc::channel::<pb::ControlEnvelope>(256);
+        let forward_tx = ctrl_out_tx.clone();
+        let reply_tx = ctrl_in_tx.clone();
+        let policy_ref = Arc::clone(&host_tool_policy);
+        let backend_ref = backend.clone();
+        let diag_ref = Arc::clone(&host_diag);
+        let bridge_ref = Arc::clone(&webrtc_bridge);
+        tokio::spawn(async move {
+            let allow_term_initial = policy_ref
+                .read()
+                .map(|p| p.allow_terminal)
+                .unwrap_or(false);
+            let pty_mgr = Arc::new(crate::pty_service::PtyManager::new(
+                allow_term_initial,
+                reply_tx.clone(),
+            ));
+            // Keep a dynamic PTY manager toggle if host enables terminal mid-session
+            let mut pty_enabled_mgr: Option<Arc<crate::pty_service::PtyManager>> = None;
+
+            while let Some(env) = dispatch_rx.recv().await {
+                match env.payload {
+                    Some(pb::control_envelope::Payload::FsReq(req)) => {
+                        let policy_snap = policy_ref
+                            .read()
+                            .map(|p| p.clone())
+                            .unwrap_or_default();
+                        let fs_policy = policy_snap.to_fs_policy();
+                        let req_id = req.req_id;
+                        match &req.op {
+                            Some(pb::fs_request::Op::CancelTransfer(cancel)) => {
+                                cancel_file_transfer(&cancel.transfer_id);
+                                let resp = pb::ControlEnvelope {
+                                    seq: 0,
+                                    payload: Some(pb::control_envelope::Payload::FsResp(
+                                        pb::FsResponse {
+                                            req_id,
+                                            ok: true,
+                                            error: String::new(),
+                                            result: None,
+                                        },
+                                    )),
+                                };
+                                if let Ok(framed) = encode_control(&resp) {
+                                    let _ = reply_tx.send((framed, false)).await;
+                                }
+                            }
+                            Some(pb::fs_request::Op::Download(dl)) => {
+                                let dl = dl.clone();
+                                let backend_dl = backend_ref.clone();
+                                let diag_dl = Arc::clone(&diag_ref);
+                                let reply_dl = reply_tx.clone();
+                                let is_webrtc = bridge_ref
+                                    .read()
+                                    .ok()
+                                    .and_then(|g| g.as_ref().map(|h| h.is_media_ready()))
+                                    .unwrap_or(false);
+                                tokio::spawn(async move {
+                                    let resolved = crate::fs_service::resolve_safe_path(
+                                        &fs_policy,
+                                        &dl.path,
+                                        true,
+                                    );
+                                    let (path, total_size) = match resolved {
+                                        Ok(p) if p.is_file() => match std::fs::metadata(&p) {
+                                            Ok(m) => (p, m.len()),
+                                            Err(e) => {
+                                                let resp = pb::ControlEnvelope {
+                                                    seq: 0,
+                                                    payload: Some(pb::control_envelope::Payload::FsResp(
+                                                        pb::FsResponse {
+                                                            req_id,
+                                                            ok: false,
+                                                            error: format!("stat failed: {e}"),
+                                                            result: None,
+                                                        },
+                                                    )),
+                                                };
+                                                if let Ok(framed) = encode_control(&resp) {
+                                                    let _ = reply_dl.send((framed, false)).await;
+                                                }
+                                                return;
+                                            }
+                                        },
+                                        Ok(_) => {
+                                            let resp = pb::ControlEnvelope {
+                                                seq: 0,
+                                                payload: Some(pb::control_envelope::Payload::FsResp(
+                                                    pb::FsResponse {
+                                                        req_id,
+                                                        ok: false,
+                                                        error: "Target path is not a regular file".into(),
+                                                        result: None,
+                                                    },
+                                                )),
+                                            };
+                                            if let Ok(framed) = encode_control(&resp) {
+                                                let _ = reply_dl.send((framed, false)).await;
+                                            }
+                                            return;
+                                        }
+                                        Err(e) => {
+                                            let resp = pb::ControlEnvelope {
+                                                seq: 0,
+                                                payload: Some(pb::control_envelope::Payload::FsResp(
+                                                    pb::FsResponse {
+                                                        req_id,
+                                                        ok: false,
+                                                        error: e,
+                                                        result: None,
+                                                    },
+                                                )),
+                                            };
+                                            if let Ok(framed) = encode_control(&resp) {
+                                                let _ = reply_dl.send((framed, false)).await;
+                                            }
+                                            return;
+                                        }
+                                    };
+                                    let accepted_offset = dl.offset.min(total_size);
+                                    let ack = pb::ControlEnvelope {
+                                        seq: 0,
+                                        payload: Some(pb::control_envelope::Payload::FsResp(
+                                            pb::FsResponse {
+                                                req_id,
+                                                ok: true,
+                                                error: String::new(),
+                                                result: Some(pb::fs_response::Result::TransferAck(
+                                                    pb::FsTransferAck {
+                                                        transfer_id: dl.transfer_id.clone(),
+                                                        total_size,
+                                                        accepted_offset,
+                                                    },
+                                                )),
+                                            },
+                                        )),
+                                    };
+                                    if let Ok(framed) = encode_control(&ack) {
+                                        let _ = reply_dl.send((framed, false)).await;
+                                    }
+                                    let link_mode = if is_webrtc {
+                                        "webrtc"
+                                    } else {
+                                        match backend_dl.link_telemetry().mode {
+                                            LinkMode::Lan => "lan",
+                                            LinkMode::WanDirect => "p2p",
+                                            LinkMode::WanRelay => "relay",
+                                        }
+                                    };
+                                    let remote_path_str = path.to_string_lossy().to_string();
+                                    let _ = send_file_transfer_stream(
+                                        &backend_dl,
+                                        &diag_dl,
+                                        &reply_dl,
+                                        1, // Download: Host -> Client
+                                        dl.transfer_id,
+                                        path,
+                                        remote_path_str,
+                                        accepted_offset,
+                                        dl.max_bytes,
+                                        link_mode.to_string(),
+                                    )
+                                    .await;
+                                });
+                            }
+                            _ => {
+                                let reply_fs = reply_tx.clone();
+                                tokio::spawn(async move {
+                                    let resp_body = tokio::task::spawn_blocking(move || {
+                                        crate::fs_service::handle_fs_request(&fs_policy, &req)
+                                    })
+                                    .await
+                                    .unwrap_or_else(|e| pb::FsResponse {
+                                        req_id,
+                                        ok: false,
+                                        error: format!("fs worker failed: {e}"),
+                                        result: None,
+                                    });
+                                    let resp_env = pb::ControlEnvelope {
+                                        seq: 0,
+                                        payload: Some(pb::control_envelope::Payload::FsResp(
+                                            resp_body,
+                                        )),
+                                    };
+                                    if let Ok(framed) = encode_control(&resp_env) {
+                                        let _ = reply_fs.send((framed, false)).await;
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    Some(pb::control_envelope::Payload::TermOpen(req)) => {
+                        let currently_allowed = policy_ref
+                            .read()
+                            .map(|p| p.allow_terminal)
+                            .unwrap_or(false);
+                        let active_mgr = if currently_allowed {
+                            if allow_term_initial {
+                                Arc::clone(&pty_mgr)
+                            } else {
+                                Arc::clone(pty_enabled_mgr.get_or_insert_with(|| {
+                                    Arc::new(crate::pty_service::PtyManager::new(
+                                        true,
+                                        reply_tx.clone(),
+                                    ))
+                                }))
+                            }
+                        } else {
+                            let resp = pb::TermOpenResponse {
+                                term_id: req.term_id,
+                                ok: false,
+                                error: "Remote terminal is disabled on this Host (enable it in Security & Permissions)".into(),
+                                shell_name: String::new(),
+                                cwd: String::new(),
+                            };
+                            let env = pb::ControlEnvelope {
+                                seq: 0,
+                                payload: Some(pb::control_envelope::Payload::TermOpenResp(resp)),
+                            };
+                            if let Ok(framed) = encode_control(&env) {
+                                let _ = reply_tx.send((framed, false)).await;
+                            }
+                            continue;
+                        };
+                        let resp = active_mgr.open(&req);
+                        let env = pb::ControlEnvelope {
+                            seq: 0,
+                            payload: Some(pb::control_envelope::Payload::TermOpenResp(resp)),
+                        };
+                        if let Ok(framed) = encode_control(&env) {
+                            let _ = reply_tx.send((framed, false)).await;
+                        }
+                    }
+                    Some(pb::control_envelope::Payload::TermData(td)) => {
+                        if let Some(m) = pty_enabled_mgr.as_ref() {
+                            m.write_input(td.term_id, &td.data);
+                        } else {
+                            pty_mgr.write_input(td.term_id, &td.data);
+                        }
+                    }
+                    Some(pb::control_envelope::Payload::TermResize(tr)) => {
+                        if let Some(m) = pty_enabled_mgr.as_ref() {
+                            m.resize(tr.term_id, tr.cols, tr.rows);
+                        } else {
+                            pty_mgr.resize(tr.term_id, tr.cols, tr.rows);
+                        }
+                    }
+                    Some(pb::control_envelope::Payload::TermCredit(tc)) => {
+                        if let Some(m) = pty_enabled_mgr.as_ref() {
+                            m.add_credit(tc.term_id, tc.credit_bytes);
+                        } else {
+                            pty_mgr.add_credit(tc.term_id, tc.credit_bytes);
+                        }
+                    }
+                    Some(pb::control_envelope::Payload::TermClose(tc)) => {
+                        if let Some(m) = pty_enabled_mgr.as_ref() {
+                            m.close(tc.term_id);
+                        } else {
+                            pty_mgr.close(tc.term_id);
+                        }
+                    }
+                    _ => {
+                        if forward_tx.send(env).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            pty_mgr.close_all();
+            if let Some(m) = pty_enabled_mgr {
+                m.close_all();
+            }
+        });
+        dispatch_tx
+    } else {
+        ctrl_out_tx.clone()
+    };
     // Give LAN / fast ICE a chance to avoid relay traffic. A late offer must
     // not restart this window or suspend a relay stream already on screen.
     let webrtc_hold_until: Arc<std::sync::Mutex<Option<Instant>>> = Arc::new(
@@ -2458,7 +2855,7 @@ fn spawn_session_loops(
                                 }
                                 let offer_sdp = sig.sdp_or_candidate.clone();
                                 let sig_tx = signal_in_tx.clone();
-                                let host_tx = ctrl_out_tx.clone();
+                                let host_tx = inbound_ctrl_tx.clone();
                                 pending_offer = Some(Box::pin(async move {
                                     accept_browser_webrtc_offer(
                                         &offer_sdp,
@@ -2508,7 +2905,7 @@ fn spawn_session_loops(
                         }
                         continue;
                     }
-                    if ctrl_out_tx.send(env).await.is_err() {
+                    if inbound_ctrl_tx.send(env).await.is_err() {
                         break;
                     }
                 }
@@ -2528,7 +2925,7 @@ fn spawn_session_loops(
         backend_for_ctrl_rx.close(0, b"control stream closed");
     });
 
-    // Unidirectional streams acceptor (Video / Audio / Blob)
+    // Unidirectional streams acceptor (Video / Audio / Blob / FileTransfer)
     let backend_uni = backend.clone();
     let delivery = Arc::new(VideoFeedback {
         backend: backend.clone(),
@@ -2536,6 +2933,8 @@ fn spawn_session_loops(
         clock: Instant::now(),
         meter: std::sync::Mutex::new((None, delivery::DeliveryMeter::default())),
     });
+    let policy_for_uni = Arc::clone(&host_tool_policy);
+    let reply_tx_for_uni = ctrl_in_tx.clone();
     tokio::spawn(async move {
         loop {
             match backend_uni.accept_uni().await {
@@ -2544,6 +2943,13 @@ fn spawn_session_loops(
                     let feedback = Arc::clone(&delivery);
                     let aud_tx = aud_out_tx.clone();
                     let ctrl_tx_for_blob = ctrl_out_tx_blob.clone();
+                    let policy_uni = Arc::clone(&policy_for_uni);
+                    let reply_uni = reply_tx_for_uni.clone();
+                    let link_mode = match backend_uni.link_telemetry().mode {
+                        LinkMode::Lan => "lan",
+                        LinkMode::WanDirect => "p2p",
+                        LinkMode::WanRelay => "relay",
+                    };
                     tokio::spawn(async move {
                         let mut tag = [0u8; 1];
                         if stream.read_exact(&mut tag).await.is_err() {
@@ -2558,6 +2964,17 @@ fn spawn_session_loops(
                             }
                             Ok(StreamType::Blob) => {
                                 read_blob_stream(&mut stream, &ctrl_tx_for_blob).await;
+                            }
+                            Ok(StreamType::FileTransfer) => {
+                                read_file_transfer_stream(
+                                    &mut stream,
+                                    is_host,
+                                    &policy_uni,
+                                    &ctrl_tx_for_blob,
+                                    &reply_uni,
+                                    link_mode,
+                                )
+                                .await;
                             }
                             Err(e) => warn!("{e}"),
                         }
@@ -2583,6 +3000,7 @@ fn spawn_session_loops(
         video_in_tx: vid_in_tx,
         audio_in_tx: aud_in_tx,
         host_diag,
+        host_tool_policy,
         diag_waiters,
         next_diag_probe_id: std::sync::atomic::AtomicU64::new(1),
         peer_os,
@@ -2790,6 +3208,478 @@ async fn read_blob_stream(
         })),
     };
     let _ = ctrl_tx.send(env).await;
+}
+
+/// Streams a file over `StreamType::FileTransfer (0x04)` (bidirectional: `direction=0` Upload C->H,
+/// `direction=1` Download H->C) with resume `offset`, cancellation, and relay-aware pacing so
+/// bulk transfers over an `iroh-relay` never starve active desktop video streams.
+#[allow(clippy::too_many_arguments)]
+async fn send_file_transfer_stream(
+    backend: &SessionBackend,
+    host_diag: &Arc<std::sync::RwLock<HostDiagSnapshot>>,
+    ctrl_in_tx: &mpsc::Sender<(Bytes, bool)>,
+    direction: u8,
+    transfer_id: String,
+    local_path: PathBuf,
+    remote_path: String,
+    offset: u64,
+    max_bytes: u64,
+    link_mode: String,
+) -> Result<()> {
+    use std::io::Seek;
+
+    let meta = std::fs::metadata(&local_path)
+        .map_err(|e| OpenUUError::Protocol(format!("stat file failed: {e}")))?;
+    let total_size = meta.len();
+    let start_offset = offset.min(total_size);
+    let available = total_size.saturating_sub(start_offset);
+    let body_len = if max_bytes == 0 {
+        available
+    } else {
+        available.min(max_bytes)
+    };
+
+    let mut file = std::fs::File::open(&local_path)
+        .map_err(|e| OpenUUError::Protocol(format!("open file failed: {e}")))?;
+    if start_offset > 0 {
+        file.seek(std::io::SeekFrom::Start(start_offset))
+            .map_err(|e| OpenUUError::Protocol(format!("seek file failed: {e}")))?;
+    }
+
+    let tid_bytes = transfer_id.as_bytes();
+    let rpath_bytes = remote_path.as_bytes();
+    if tid_bytes.len() > u16::MAX as usize || rpath_bytes.len() > u16::MAX as usize {
+        return Err(OpenUUError::Protocol("file transfer header too long".into()));
+    }
+
+    let mut stream = backend.open_uni().await?;
+    stream.set_iroh_priority(-1);
+
+    let mut header =
+        Vec::with_capacity(1 + 1 + 2 + tid_bytes.len() + 2 + rpath_bytes.len() + 8 + 8 + 8);
+    header.push(StreamType::FileTransfer as u8);
+    header.push(direction);
+    header.extend_from_slice(&(tid_bytes.len() as u16).to_be_bytes());
+    header.extend_from_slice(tid_bytes);
+    header.extend_from_slice(&(rpath_bytes.len() as u16).to_be_bytes());
+    header.extend_from_slice(rpath_bytes);
+    header.extend_from_slice(&start_offset.to_be_bytes());
+    header.extend_from_slice(&total_size.to_be_bytes());
+    header.extend_from_slice(&body_len.to_be_bytes());
+    stream.write_all(&header).await?;
+
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut remaining = body_len;
+    let mut sent: u64 = 0;
+    // Relay pacing: when sharing an iroh-relay with active video streams, cap bulk file rate
+    // (~384 KiB/s ≈ 3 Mbps) so desktop video stays smooth; LAN / P2P / headless relay run full speed.
+    const RELAY_VIDEO_PACE_BPS: u64 = 384 * 1024;
+    let mut pace_window_start = Instant::now();
+    let mut pace_window_bytes: u64 = 0;
+
+    while remaining > 0 {
+        if is_blob_cancelled(&transfer_id) {
+            let _ = stream.finish();
+            let filename = local_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let cancel_env = pb::ControlEnvelope {
+                seq: 0,
+                payload: Some(pb::control_envelope::Payload::FileTransferProgress(
+                    pb::FileTransferProgress {
+                        transfer_id,
+                        direction: direction as u32,
+                        remote_path,
+                        filename,
+                        total_bytes: total_size,
+                        transferred_bytes: start_offset + sent,
+                        offset: start_offset,
+                        state: 4, // CANCELLED
+                        error: "cancelled".into(),
+                        link_mode,
+                    },
+                )),
+            };
+            if let Ok(framed) = encode_control(&cancel_env) {
+                let _ = ctrl_in_tx.send((framed, false)).await;
+            }
+            return Ok(());
+        }
+
+        let to_read = (remaining as usize).min(buf.len());
+        let n = file
+            .read(&mut buf[..to_read])
+            .map_err(|e| OpenUUError::Protocol(format!("read file failed: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        stream.write_all(&buf[..n]).await?;
+        remaining -= n as u64;
+        sent += n as u64;
+
+        let active_video = host_diag.read().map(|d| d.active_streams > 0).unwrap_or(false);
+        if active_video && matches!(backend.video_path(), VideoPath::Relay(_)) {
+            pace_window_bytes += n as u64;
+            let expected = Duration::from_secs_f64(pace_window_bytes as f64 / RELAY_VIDEO_PACE_BPS as f64);
+            let elapsed = pace_window_start.elapsed();
+            if expected > elapsed {
+                tokio::time::sleep(expected - elapsed).await;
+            }
+            if pace_window_start.elapsed() >= Duration::from_secs(1) {
+                pace_window_start = Instant::now();
+                pace_window_bytes = 0;
+            }
+        }
+    }
+    stream.finish();
+    Ok(())
+}
+
+async fn emit_transfer_progress(
+    local_ctrl_out: &mpsc::Sender<pb::ControlEnvelope>,
+    remote_ctrl_in: Option<&mpsc::Sender<(Bytes, bool)>>,
+    prog: pb::FileTransferProgress,
+) {
+    let env = pb::ControlEnvelope {
+        seq: 0,
+        payload: Some(pb::control_envelope::Payload::FileTransferProgress(prog)),
+    };
+    if let Some(reply_tx) = remote_ctrl_in {
+        if let Ok(framed) = encode_control(&env) {
+            let _ = reply_tx.send((framed, false)).await;
+        }
+    }
+    let _ = local_ctrl_out.send(env).await;
+}
+
+async fn read_file_transfer_stream(
+    stream: &mut BackendRecvStream,
+    is_host: bool,
+    policy_lock: &Arc<std::sync::RwLock<HostToolPolicy>>,
+    ctrl_out_tx: &mpsc::Sender<pb::ControlEnvelope>,
+    ctrl_in_tx: &mpsc::Sender<(Bytes, bool)>,
+    link_mode: &str,
+) {
+    use std::io::Seek;
+
+    let mut dir_buf = [0u8; 1];
+    if stream.read_exact(&mut dir_buf).await.is_err() {
+        return;
+    }
+    let direction = dir_buf[0];
+
+    let mut tid_len_buf = [0u8; 2];
+    if stream.read_exact(&mut tid_len_buf).await.is_err() {
+        return;
+    }
+    let tid_len = u16::from_be_bytes(tid_len_buf) as usize;
+    let mut tid_buf = vec![0u8; tid_len];
+    if stream.read_exact(&mut tid_buf).await.is_err() {
+        return;
+    }
+    let transfer_id = String::from_utf8_lossy(&tid_buf).to_string();
+
+    let mut rpath_len_buf = [0u8; 2];
+    if stream.read_exact(&mut rpath_len_buf).await.is_err() {
+        return;
+    }
+    let rpath_len = u16::from_be_bytes(rpath_len_buf) as usize;
+    let mut rpath_buf = vec![0u8; rpath_len];
+    if stream.read_exact(&mut rpath_buf).await.is_err() {
+        return;
+    }
+    let remote_path = String::from_utf8_lossy(&rpath_buf).to_string();
+
+    let mut sizes_buf = [0u8; 24];
+    if stream.read_exact(&mut sizes_buf).await.is_err() {
+        return;
+    }
+    let offset = u64::from_be_bytes(sizes_buf[0..8].try_into().unwrap());
+    let total_size = u64::from_be_bytes(sizes_buf[8..16].try_into().unwrap());
+    let body_len = u64::from_be_bytes(sizes_buf[16..24].try_into().unwrap());
+
+    let filename = std::path::Path::new(&remote_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+        .unwrap_or("file.bin")
+        .to_string();
+
+    // Host receiving Client Upload (`direction == 0`) reports progress back to Client too.
+    let remote_reply = if is_host && direction == 0 {
+        Some(ctrl_in_tx)
+    } else {
+        None
+    };
+
+    let dest_path: PathBuf = if direction == 0 {
+        // Upload arriving on Host: enforce Host FsPolicy
+        let policy = policy_lock
+            .read()
+            .map(|p| p.to_fs_policy())
+            .unwrap_or_default();
+        match crate::fs_service::resolve_safe_path(&policy, &remote_path, false) {
+            Ok(p) => {
+                if let Some(parent) = p.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                p
+            }
+            Err(err) => {
+                stream.stop_zero();
+                emit_transfer_progress(
+                    ctrl_out_tx,
+                    remote_reply,
+                    pb::FileTransferProgress {
+                        transfer_id,
+                        direction: direction as u32,
+                        remote_path,
+                        filename,
+                        total_bytes: total_size,
+                        transferred_bytes: offset,
+                        offset,
+                        state: 3, // FAILED
+                        error: err,
+                        link_mode: link_mode.to_string(),
+                    },
+                )
+                .await;
+                return;
+            }
+        }
+    } else {
+        // Download arriving on Client: use registered destination or fallback to downloads cache dir
+        if let Some(p) = take_download_destination(&transfer_id) {
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            p
+        } else {
+            let dir = dirs::download_dir()
+                .unwrap_or_else(|| crate::identity::default_cache_dir().join("downloads"));
+            let _ = std::fs::create_dir_all(&dir);
+            dir.join(&filename)
+        }
+    };
+
+    let part_path = {
+        let mut os = dest_path.as_os_str().to_os_string();
+        os.push(".openuu.part");
+        PathBuf::from(os)
+    };
+
+    let file_res = if offset > 0 && part_path.exists() {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&part_path)
+            .and_then(|mut f| {
+                f.seek(std::io::SeekFrom::Start(offset))?;
+                Ok(f)
+            })
+    } else {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(offset == 0)
+            .open(&part_path)
+            .and_then(|mut f| {
+                if offset > 0 {
+                    f.seek(std::io::SeekFrom::Start(offset))?;
+                }
+                Ok(f)
+            })
+    };
+
+    let mut out_file = match file_res {
+        Ok(f) => f,
+        Err(e) => {
+            stream.stop_zero();
+            emit_transfer_progress(
+                ctrl_out_tx,
+                remote_reply,
+                pb::FileTransferProgress {
+                    transfer_id,
+                    direction: direction as u32,
+                    remote_path,
+                    filename,
+                    total_bytes: total_size,
+                    transferred_bytes: offset,
+                    offset,
+                    state: 3, // FAILED
+                    error: format!("failed to open destination file: {e}"),
+                    link_mode: link_mode.to_string(),
+                },
+            )
+            .await;
+            return;
+        }
+    };
+
+    emit_transfer_progress(
+        ctrl_out_tx,
+        remote_reply,
+        pb::FileTransferProgress {
+            transfer_id: transfer_id.clone(),
+            direction: direction as u32,
+            remote_path: remote_path.clone(),
+            filename: filename.clone(),
+            total_bytes: total_size,
+            transferred_bytes: offset,
+            offset,
+            state: 1, // STARTED
+            error: String::new(),
+            link_mode: link_mode.to_string(),
+        },
+    )
+    .await;
+
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut remaining = body_len;
+    let mut written: u64 = 0;
+    let mut last_emit = Instant::now();
+    let mut failed_err: Option<String> = None;
+    let mut cancelled = false;
+
+    while remaining > 0 {
+        if is_blob_cancelled(&transfer_id) {
+            stream.stop_zero();
+            cancelled = true;
+            break;
+        }
+        let to_read = (remaining as usize).min(buf.len());
+        match stream.read_chunk(&mut buf[..to_read]).await {
+            Ok(Some(n)) if n > 0 => {
+                if let Err(e) = out_file.write_all(&buf[..n]) {
+                    failed_err = Some(format!("write failed: {e}"));
+                    break;
+                }
+                remaining -= n as u64;
+                written += n as u64;
+                if remaining > 0 && last_emit.elapsed() >= Duration::from_millis(120) {
+                    last_emit = Instant::now();
+                    emit_transfer_progress(
+                        ctrl_out_tx,
+                        remote_reply,
+                        pb::FileTransferProgress {
+                            transfer_id: transfer_id.clone(),
+                            direction: direction as u32,
+                            remote_path: remote_path.clone(),
+                            filename: filename.clone(),
+                            total_bytes: total_size,
+                            transferred_bytes: offset + written,
+                            offset,
+                            state: 2, // PROGRESS
+                            error: String::new(),
+                            link_mode: link_mode.to_string(),
+                        },
+                    )
+                    .await;
+                }
+            }
+            Ok(_) => {
+                failed_err = Some("stream closed prematurely".into());
+                break;
+            }
+            Err(e) => {
+                failed_err = Some(format!("stream read error: {e}"));
+                break;
+            }
+        }
+    }
+
+    let _ = out_file.flush();
+    drop(out_file);
+
+    if cancelled || is_blob_cancelled(&transfer_id) {
+        let _ = std::fs::remove_file(&part_path);
+        emit_transfer_progress(
+            ctrl_out_tx,
+            remote_reply,
+            pb::FileTransferProgress {
+                transfer_id,
+                direction: direction as u32,
+                remote_path,
+                filename,
+                total_bytes: total_size,
+                transferred_bytes: offset + written,
+                offset,
+                state: 4, // CANCELLED
+                error: "cancelled".into(),
+                link_mode: link_mode.to_string(),
+            },
+        )
+        .await;
+        return;
+    }
+
+    if let Some(err) = failed_err {
+        // Keep `.openuu.part` on network drop so the client can resume from `offset + written`!
+        emit_transfer_progress(
+            ctrl_out_tx,
+            remote_reply,
+            pb::FileTransferProgress {
+                transfer_id,
+                direction: direction as u32,
+                remote_path,
+                filename,
+                total_bytes: total_size,
+                transferred_bytes: offset + written,
+                offset,
+                state: 3, // FAILED
+                error: err,
+                link_mode: link_mode.to_string(),
+            },
+        )
+        .await;
+        return;
+    }
+
+    if offset + written >= total_size {
+        if let Err(e) = std::fs::rename(&part_path, &dest_path) {
+            emit_transfer_progress(
+                ctrl_out_tx,
+                remote_reply,
+                pb::FileTransferProgress {
+                    transfer_id,
+                    direction: direction as u32,
+                    remote_path,
+                    filename,
+                    total_bytes: total_size,
+                    transferred_bytes: offset + written,
+                    offset,
+                    state: 3, // FAILED
+                    error: format!("rename failed: {e}"),
+                    link_mode: link_mode.to_string(),
+                },
+            )
+            .await;
+            return;
+        }
+    }
+
+    let reported_path = if direction == 1 {
+        dest_path.to_string_lossy().to_string()
+    } else {
+        remote_path
+    };
+    emit_transfer_progress(
+        ctrl_out_tx,
+        remote_reply,
+        pb::FileTransferProgress {
+            transfer_id,
+            direction: direction as u32,
+            remote_path: reported_path,
+            filename,
+            total_bytes: total_size,
+            transferred_bytes: offset + written,
+            offset,
+            state: 0, // COMPLETED
+            error: String::new(),
+            link_mode: link_mode.to_string(),
+        },
+    )
+    .await;
 }
 
 async fn read_control_frame(stream: &mut BackendRecvStream) -> Result<pb::ControlEnvelope> {

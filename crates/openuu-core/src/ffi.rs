@@ -928,6 +928,9 @@ struct IdentitySnapshotJson {
     coord_status: String,
     wan_config: WanConfig,
     require_pin_always: bool,
+    allow_remote_files: bool,
+    allow_remote_terminal: bool,
+    remote_files_root: String,
     trusted_peers: Vec<TrustedPeer>,
 }
 
@@ -1158,6 +1161,42 @@ enum ControlEventJson {
         screen_off_active: bool,
         status_hint: String,
     },
+    FsResponse {
+        req_id: u64,
+        ok: bool,
+        error: String,
+        result_kind: String,
+        result_json: serde_json::Value,
+    },
+    FsTransferProgress {
+        transfer_id: String,
+        direction: u32,
+        remote_path: String,
+        filename: String,
+        total_bytes: u64,
+        transferred_bytes: u64,
+        offset: u64,
+        state: u32,
+        error: String,
+        link_mode: String,
+    },
+    TermOpenResp {
+        term_id: u32,
+        ok: bool,
+        error: String,
+        shell_name: String,
+        cwd: String,
+    },
+    TermData {
+        term_id: u32,
+        data_b64: String,
+        seq: u64,
+    },
+    TermClose {
+        term_id: u32,
+        exit_code: i32,
+        reason: String,
+    },
     Other {
         debug: String,
     },
@@ -1368,6 +1407,111 @@ fn envelope_to_json(env: &pb::ControlEnvelope) -> String {
                 status_hint: st.status_hint.clone(),
             }
         }
+        Some(pb::control_envelope::Payload::FsResp(resp)) => {
+            let (result_kind, result_json) = match &resp.result {
+                Some(pb::fs_response::Result::Roots(r)) => (
+                    "roots".to_string(),
+                    serde_json::json!({
+                        "home_path": r.home_path,
+                        "path_separator": r.path_separator,
+                        "host_os": r.host_os,
+                        "restricted_root": r.restricted_root,
+                        "roots": r.roots.iter().map(|e| serde_json::json!({
+                            "label": e.label,
+                            "path": e.path,
+                            "kind": e.kind,
+                        })).collect::<Vec<_>>(),
+                    }),
+                ),
+                Some(pb::fs_response::Result::ListDir(l)) => (
+                    "list_dir".to_string(),
+                    serde_json::json!({
+                        "path": l.path,
+                        "parent_path": l.parent_path,
+                        "entries": l.entries.iter().map(|e| serde_json::json!({
+                            "name": e.name,
+                            "path": e.path,
+                            "is_dir": e.is_dir,
+                            "is_symlink": e.is_symlink,
+                            "size": e.size,
+                            "modified_ms": e.modified_ms,
+                            "readonly": e.readonly,
+                        })).collect::<Vec<_>>(),
+                    }),
+                ),
+                Some(pb::fs_response::Result::Stat(s)) => (
+                    "stat".to_string(),
+                    serde_json::json!({
+                        "entry": s.entry.as_ref().map(|e| serde_json::json!({
+                            "name": e.name,
+                            "path": e.path,
+                            "is_dir": e.is_dir,
+                            "is_symlink": e.is_symlink,
+                            "size": e.size,
+                            "modified_ms": e.modified_ms,
+                            "readonly": e.readonly,
+                        })),
+                    }),
+                ),
+                Some(pb::fs_response::Result::Preview(p)) => (
+                    "preview".to_string(),
+                    serde_json::json!({
+                        "path": p.path,
+                        "mime_type": p.mime_type,
+                        "data_b64": BASE64_STD.encode(&p.data),
+                        "truncated": p.truncated,
+                        "total_size": p.total_size,
+                    }),
+                ),
+                Some(pb::fs_response::Result::TransferAck(a)) => (
+                    "transfer_ack".to_string(),
+                    serde_json::json!({
+                        "transfer_id": a.transfer_id,
+                        "total_size": a.total_size,
+                        "accepted_offset": a.accepted_offset,
+                    }),
+                ),
+                None => ("none".to_string(), serde_json::Value::Null),
+            };
+            ControlEventJson::FsResponse {
+                req_id: resp.req_id,
+                ok: resp.ok,
+                error: resp.error.clone(),
+                result_kind,
+                result_json,
+            }
+        }
+        Some(pb::control_envelope::Payload::FileTransferProgress(fp)) => {
+            ControlEventJson::FsTransferProgress {
+                transfer_id: fp.transfer_id.clone(),
+                direction: fp.direction,
+                remote_path: fp.remote_path.clone(),
+                filename: fp.filename.clone(),
+                total_bytes: fp.total_bytes,
+                transferred_bytes: fp.transferred_bytes,
+                offset: fp.offset,
+                state: fp.state,
+                error: fp.error.clone(),
+                link_mode: fp.link_mode.clone(),
+            }
+        }
+        Some(pb::control_envelope::Payload::TermOpenResp(tr)) => ControlEventJson::TermOpenResp {
+            term_id: tr.term_id,
+            ok: tr.ok,
+            error: tr.error.clone(),
+            shell_name: tr.shell_name.clone(),
+            cwd: tr.cwd.clone(),
+        },
+        Some(pb::control_envelope::Payload::TermData(td)) => ControlEventJson::TermData {
+            term_id: td.term_id,
+            data_b64: BASE64_STD.encode(&td.data),
+            seq: td.seq,
+        },
+        Some(pb::control_envelope::Payload::TermClose(tc)) => ControlEventJson::TermClose {
+            term_id: tc.term_id,
+            exit_code: tc.exit_code,
+            reason: tc.reason.clone(),
+        },
         other => ControlEventJson::Other {
             debug: format!("{other:?}"),
         },
@@ -1891,6 +2035,9 @@ pub unsafe extern "C" fn openuu_get_identity_json(rt: *mut OpenUURuntime) -> *mu
         coord_status,
         wan_config: id.wan_config,
         require_pin_always: id.require_pin_always,
+        allow_remote_files: id.allow_remote_files,
+        allow_remote_terminal: id.allow_remote_terminal,
+        remote_files_root: id.remote_files_root,
         trusted_peers: trusted,
     };
     let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
@@ -2001,6 +2148,45 @@ pub unsafe extern "C" fn openuu_set_require_pin_always(
         Ok(()) => 0,
         Err(_) => -3,
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_set_remote_tool_policy(
+    rt: *mut OpenUURuntime,
+    allow_remote_files: bool,
+    allow_remote_terminal: bool,
+    remote_files_root: *const c_char,
+) -> i32 {
+    if rt.is_null() {
+        return -1;
+    }
+    let rt = &*rt;
+    let root_str = if remote_files_root.is_null() {
+        String::new()
+    } else {
+        match CStr::from_ptr(remote_files_root).to_str() {
+            Ok(s) => s.to_string(),
+            Err(_) => return -2,
+        }
+    };
+    let Ok(mut guard) = rt.identity.lock() else {
+        return -3;
+    };
+    if guard
+        .set_remote_tool_policy(allow_remote_files, allow_remote_terminal, root_str.clone())
+        .is_err()
+    {
+        return -4;
+    }
+    drop(guard);
+    if let Some(session) = rt.active_session.current.lock().ok().and_then(|g| g.clone()) {
+        session.set_host_tool_policy(crate::transport::HostToolPolicy {
+            allow_files: allow_remote_files,
+            allow_terminal: allow_remote_terminal,
+            files_root: root_str,
+        });
+    }
+    0
 }
 
 #[no_mangle]
@@ -6064,6 +6250,306 @@ pub unsafe extern "C" fn openuu_cancel_file_blob(blob_id: *const c_char) -> i32 
     };
     crate::transport::cancel_incoming_blob(blob_str);
     0
+}
+
+#[derive(Deserialize)]
+struct FsRequestJson {
+    req_id: u64,
+    op: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    show_hidden: bool,
+    #[serde(default)]
+    from_path: String,
+    #[serde(default)]
+    to_path: String,
+    #[serde(default)]
+    recursive: bool,
+    #[serde(default)]
+    max_bytes: u32,
+    #[serde(default)]
+    transfer_id: String,
+    #[serde(default)]
+    offset: u64,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_fs_request_json(
+    rt: *mut OpenUURuntime,
+    req_json: *const c_char,
+) -> i32 {
+    if rt.is_null() || req_json.is_null() {
+        return -1;
+    }
+    let Ok(json_str) = CStr::from_ptr(req_json).to_str() else {
+        return -2;
+    };
+    let Ok(parsed) = serde_json::from_str::<FsRequestJson>(json_str) else {
+        return -3;
+    };
+    let op = match parsed.op.as_str() {
+        "get_roots" => pb::fs_request::Op::GetRoots(pb::FsGetRootsReq {}),
+        "list_dir" => pb::fs_request::Op::ListDir(pb::FsListDirReq {
+            path: parsed.path,
+            show_hidden: parsed.show_hidden,
+        }),
+        "stat" => pb::fs_request::Op::Stat(pb::FsStatReq { path: parsed.path }),
+        "mkdir" => pb::fs_request::Op::Mkdir(pb::FsMkdirReq { path: parsed.path }),
+        "rename" => pb::fs_request::Op::Rename(pb::FsRenameReq {
+            from_path: parsed.from_path,
+            to_path: parsed.to_path,
+        }),
+        "delete" => pb::fs_request::Op::Delete(pb::FsDeleteReq {
+            path: parsed.path,
+            recursive: parsed.recursive,
+        }),
+        "preview" => pb::fs_request::Op::Preview(pb::FsPreviewReq {
+            path: parsed.path,
+            max_bytes: parsed.max_bytes,
+        }),
+        "download" => pb::fs_request::Op::Download(pb::FsDownloadReq {
+            transfer_id: parsed.transfer_id,
+            path: parsed.path,
+            offset: parsed.offset,
+            max_bytes: parsed.max_bytes as u64,
+        }),
+        "cancel_transfer" => pb::fs_request::Op::CancelTransfer(pb::FsCancelTransferReq {
+            transfer_id: parsed.transfer_id,
+        }),
+        _ => return -4,
+    };
+    let rt_ref = &*rt;
+    send_control_async(
+        rt_ref,
+        pb::control_envelope::Payload::FsReq(pb::FsRequest {
+            req_id: parsed.req_id,
+            op: Some(op),
+        }),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_fs_upload_file(
+    rt: *mut OpenUURuntime,
+    transfer_id: *const c_char,
+    local_path: *const c_char,
+    remote_path: *const c_char,
+    offset: u64,
+) -> i32 {
+    if rt.is_null() || transfer_id.is_null() || local_path.is_null() || remote_path.is_null() {
+        return -1;
+    }
+    let Ok(tid) = CStr::from_ptr(transfer_id).to_str() else {
+        return -2;
+    };
+    let Ok(local) = CStr::from_ptr(local_path).to_str() else {
+        return -3;
+    };
+    let Ok(remote) = CStr::from_ptr(remote_path).to_str() else {
+        return -4;
+    };
+    let rt_ref = &*rt;
+    let session = match rt_ref.active_session.current.lock().ok().and_then(|g| g.clone()) {
+        Some(s) => s,
+        None => return -5,
+    };
+    let tid = tid.to_string();
+    let local = std::path::PathBuf::from(local);
+    let remote = remote.to_string();
+    rt_ref.tokio_rt.spawn(async move {
+        if let Err(e) = session
+            .send_file_transfer_upload(tid, local, remote, offset)
+            .await
+        {
+            tracing::warn!("openuu_fs_upload_file failed: {e}");
+        }
+    });
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_fs_download_file(
+    rt: *mut OpenUURuntime,
+    req_id: u64,
+    transfer_id: *const c_char,
+    remote_path: *const c_char,
+    local_dest_path: *const c_char,
+    offset: u64,
+) -> i32 {
+    if rt.is_null() || transfer_id.is_null() || remote_path.is_null() {
+        return -1;
+    }
+    let Ok(tid) = CStr::from_ptr(transfer_id).to_str() else {
+        return -2;
+    };
+    let Ok(remote) = CStr::from_ptr(remote_path).to_str() else {
+        return -3;
+    };
+    if !local_dest_path.is_null() {
+        if let Ok(dest) = CStr::from_ptr(local_dest_path).to_str() {
+            if !dest.trim().is_empty() {
+                crate::transport::register_download_destination(tid, std::path::PathBuf::from(dest));
+            }
+        }
+    }
+    let rt_ref = &*rt;
+    send_control_async(
+        rt_ref,
+        pb::control_envelope::Payload::FsReq(pb::FsRequest {
+            req_id,
+            op: Some(pb::fs_request::Op::Download(pb::FsDownloadReq {
+                transfer_id: tid.to_string(),
+                path: remote.to_string(),
+                offset,
+                max_bytes: 0,
+            })),
+        }),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_fs_cancel_transfer(
+    rt: *mut OpenUURuntime,
+    transfer_id: *const c_char,
+) -> i32 {
+    if transfer_id.is_null() {
+        return -1;
+    }
+    let Ok(tid) = CStr::from_ptr(transfer_id).to_str() else {
+        return -2;
+    };
+    crate::transport::cancel_file_transfer(tid);
+    if !rt.is_null() {
+        let rt_ref = &*rt;
+        let _ = send_control_async(
+            rt_ref,
+            pb::control_envelope::Payload::FsReq(pb::FsRequest {
+                req_id: 0,
+                op: Some(pb::fs_request::Op::CancelTransfer(pb::FsCancelTransferReq {
+                    transfer_id: tid.to_string(),
+                })),
+            }),
+        );
+    }
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_term_open(
+    rt: *mut OpenUURuntime,
+    term_id: u32,
+    cols: u32,
+    rows: u32,
+    shell: *const c_char,
+    cwd: *const c_char,
+) -> i32 {
+    if rt.is_null() {
+        return -1;
+    }
+    let shell_str = if shell.is_null() {
+        String::new()
+    } else {
+        CStr::from_ptr(shell).to_str().unwrap_or_default().to_string()
+    };
+    let cwd_str = if cwd.is_null() {
+        String::new()
+    } else {
+        CStr::from_ptr(cwd).to_str().unwrap_or_default().to_string()
+    };
+    let rt_ref = &*rt;
+    send_control_async(
+        rt_ref,
+        pb::control_envelope::Payload::TermOpen(pb::TermOpenRequest {
+            term_id,
+            cols,
+            rows,
+            shell: shell_str,
+            cwd: cwd_str,
+        }),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_term_write(
+    rt: *mut OpenUURuntime,
+    term_id: u32,
+    data: *const u8,
+    data_len: usize,
+) -> i32 {
+    if rt.is_null() || (data.is_null() && data_len > 0) {
+        return -1;
+    }
+    let bytes = if data_len == 0 {
+        Vec::new()
+    } else {
+        std::slice::from_raw_parts(data, data_len).to_vec()
+    };
+    let rt_ref = &*rt;
+    send_control_async(
+        rt_ref,
+        pb::control_envelope::Payload::TermData(pb::TermData {
+            term_id,
+            data: bytes,
+            seq: 0,
+        }),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_term_resize(
+    rt: *mut OpenUURuntime,
+    term_id: u32,
+    cols: u32,
+    rows: u32,
+) -> i32 {
+    if rt.is_null() {
+        return -1;
+    }
+    let rt_ref = &*rt;
+    send_control_async(
+        rt_ref,
+        pb::control_envelope::Payload::TermResize(pb::TermResize {
+            term_id,
+            cols,
+            rows,
+        }),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_term_close(rt: *mut OpenUURuntime, term_id: u32) -> i32 {
+    if rt.is_null() {
+        return -1;
+    }
+    let rt_ref = &*rt;
+    send_control_async(
+        rt_ref,
+        pb::control_envelope::Payload::TermClose(pb::TermClose {
+            term_id,
+            exit_code: 0,
+            reason: "client_closed".into(),
+        }),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_term_send_credit(
+    rt: *mut OpenUURuntime,
+    term_id: u32,
+    credit_bytes: u32,
+) -> i32 {
+    if rt.is_null() {
+        return -1;
+    }
+    let rt_ref = &*rt;
+    send_control_async(
+        rt_ref,
+        pb::control_envelope::Payload::TermCredit(pb::TermFlowCredit {
+            term_id,
+            credit_bytes,
+        }),
+    )
 }
 
 #[no_mangle]

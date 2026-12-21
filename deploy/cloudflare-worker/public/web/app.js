@@ -6,7 +6,8 @@
 // - Always-on-top Document Picture-in-Picture (Chrome/Edge 116+)
 // - Native CJK IME input, cross-OS shortcut translation, clipboard sync, drag-drop file transfer
 
-import { detectLang, setLang, t } from "./i18n.js?v=0.12.5";
+import { detectLang, setLang, t } from "./i18n.js?v=0.13.0-exp.1";
+import { RemoteToolsController } from "./tools.js?v=0.13.0-exp.1";
 import {
   CODE_TO_MAC_KEYCODE,
   buildModifierMask,
@@ -14,23 +15,23 @@ import {
   isSelectNavigationKey,
   createImeInputController,
   createRemoteKeyboardController,
-} from "./keymap.js?v=0.12.5";
+} from "./keymap.js?v=0.13.0-exp.1";
 import {
   probeHevcWebCodecsSupport,
   WindowVideoDecoder,
   RemoteAudioPlayer,
-} from "./media.js?v=0.12.5";
+} from "./media.js?v=0.13.0-exp.1";
 import {
   ENHANCE_STORAGE_KEY,
   normalizeEnhanceLevel,
   paintVideoSource,
-} from "./enhance.js?v=0.12.5";
+} from "./enhance.js?v=0.13.0-exp.1";
 import {
   OpenUUHybridClient,
   DEFAULT_COORD_URL,
   DEFAULT_RELAY_URL,
   DEFAULT_RELAY_AUTH_TOKEN,
-} from "./transport.js?v=0.12.5";
+} from "./transport.js?v=0.13.0-exp.1";
 
 // Tag the master workbench window so child pop-outs spawned by other pop-outs can resolve it directly.
 window.__openuuMaster = true;
@@ -2218,6 +2219,15 @@ function handleControlEvent(evt) {
       }
       break;
     }
+    case "fs_response":
+    case "fs_transfer_progress":
+    case "fs_download_chunk":
+    case "term_open_resp":
+    case "term_data":
+    case "term_close": {
+      remoteTools.handleEvent(evt);
+      break;
+    }
     default:
       break;
   }
@@ -3275,7 +3285,19 @@ el.btnFocusIme.addEventListener("click", () => {
   }
 });
 
+const remoteTools = new RemoteToolsController({
+  getTransport: () => state.client,
+  showToast: (msg) => showToast(msg),
+  getLang: () => state.lang,
+});
+
+document.getElementById("btn-remote-files")?.addEventListener("click", () => remoteTools.openFiles());
+document.getElementById("btn-remote-terminal")?.addEventListener("click", () => remoteTools.openTerminal());
+document.getElementById("btn-empty-files")?.addEventListener("click", () => remoteTools.openFiles());
+document.getElementById("btn-empty-terminal")?.addEventListener("click", () => remoteTools.openTerminal());
+
 window.addEventListener("beforeunload", () => {
+  remoteTools.resetOnDisconnect();
   if (state.client) state.client.close(false);
 });
 

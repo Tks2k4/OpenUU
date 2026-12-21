@@ -153,6 +153,9 @@ struct IdentitySnapshotModel: Codable, Sendable {
     let coord_status: String
     let wan_config: WanConfigModel
     let require_pin_always: Bool
+    let allow_remote_files: Bool?
+    let allow_remote_terminal: Bool?
+    let remote_files_root: String?
     let trusted_peers: [TrustedPeerModel]
 }
 
@@ -250,6 +253,42 @@ struct RemoteAppSummary: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+struct FsRootEntryModel: Codable, Identifiable, Hashable, Sendable {
+    let label: String
+    let path: String
+    let kind: String
+    var id: String { path }
+}
+
+struct FsEntryModel: Codable, Identifiable, Hashable, Sendable {
+    let name: String
+    let path: String
+    let is_dir: Bool
+    let is_symlink: Bool
+    let size: UInt64
+    let modified_ms: UInt64
+    let readonly: Bool
+    var id: String { path }
+}
+
+struct FsResultPayloadModel: Codable, Sendable {
+    let home_path: String?
+    let path_separator: String?
+    let host_os: String?
+    let restricted_root: Bool?
+    let roots: [FsRootEntryModel]?
+    let path: String?
+    let parent_path: String?
+    let entries: [FsEntryModel]?
+    let entry: FsEntryModel?
+    let mime_type: String?
+    let data_b64: String?
+    let truncated: Bool?
+    let total_size: UInt64?
+    let transfer_id: String?
+    let accepted_offset: UInt64?
+}
+
 struct ControlEventMessage: Codable, Sendable {
     let type: String
     let window_id: UInt32?
@@ -328,6 +367,26 @@ struct ControlEventMessage: Codable, Sendable {
     let hevc_unsupported: Bool?
     let windows: [WindowTopologyItem]?
     let apps: [RemoteAppSummary]?
+    // Remote File Manager & Transfer
+    let req_id: UInt64?
+    let ok: Bool?
+    let error: String?
+    let result_kind: String?
+    let result_json: FsResultPayloadModel?
+    let transfer_id: String?
+    let direction: UInt32?
+    let remote_path: String?
+    let transferred_bytes: UInt64?
+    let offset: UInt64?
+    let state: UInt32?
+    // Remote Terminal
+    let term_id: UInt32?
+    let shell_name: String?
+    let cwd: String?
+    let data_b64: String?
+    let seq: UInt64?
+    let exit_code: Int32?
+    let reason: String?
 }
 
 struct EncodedVideoPacket: Sendable {
@@ -481,6 +540,13 @@ final class OpenUUBridge: @unchecked Sendable {
     @discardableResult
     func setRequirePinAlways(_ requirePinAlways: Bool) -> Bool {
         openuu_set_require_pin_always(runtime, requirePinAlways) == 0
+    }
+
+    @discardableResult
+    func setRemoteToolPolicy(allowFiles: Bool, allowTerminal: Bool, filesRoot: String = "") -> Bool {
+        filesRoot.withCString { rootPtr in
+            openuu_set_remote_tool_policy(runtime, allowFiles, allowTerminal, rootPtr) == 0
+        }
     }
 
     @discardableResult
@@ -753,6 +819,68 @@ final class OpenUUBridge: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    @discardableResult
+    func sendFsRequestJSON(_ json: String) -> Bool {
+        json.withCString { ptr in
+            openuu_fs_request_json(runtime, ptr) == 0
+        }
+    }
+
+    @discardableResult
+    func uploadFile(transferID: String, localPath: String, remotePath: String, offset: UInt64 = 0) -> Bool {
+        transferID.withCString { tidPtr in
+            localPath.withCString { localPtr in
+                remotePath.withCString { remotePtr in
+                    openuu_fs_upload_file(runtime, tidPtr, localPtr, remotePtr, offset) == 0
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func downloadFile(reqID: UInt64, transferID: String, remotePath: String, localDestPath: String, offset: UInt64 = 0) -> Bool {
+        transferID.withCString { tidPtr in
+            remotePath.withCString { remotePtr in
+                localDestPath.withCString { destPtr in
+                    openuu_fs_download_file(runtime, reqID, tidPtr, remotePtr, destPtr, offset) == 0
+                }
+            }
+        }
+    }
+
+    func cancelFileTransfer(_ transferID: String) {
+        transferID.withCString { ptr in
+            _ = openuu_fs_cancel_transfer(runtime, ptr)
+        }
+    }
+
+    func openTerminal(termID: UInt32, cols: UInt32, rows: UInt32, shell: String = "", cwd: String = "") {
+        shell.withCString { shellPtr in
+            cwd.withCString { cwdPtr in
+                _ = openuu_term_open(runtime, termID, cols, rows, shellPtr, cwdPtr)
+            }
+        }
+    }
+
+    func writeTerminal(termID: UInt32, data: Data) {
+        data.withUnsafeBytes { rawBuf in
+            guard let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return }
+            _ = openuu_term_write(runtime, termID, ptr, data.count)
+        }
+    }
+
+    func resizeTerminal(termID: UInt32, cols: UInt32, rows: UInt32) {
+        _ = openuu_term_resize(runtime, termID, cols, rows)
+    }
+
+    func closeTerminal(termID: UInt32) {
+        _ = openuu_term_close(runtime, termID)
+    }
+
+    func sendTerminalCredit(termID: UInt32, bytes: UInt32) {
+        _ = openuu_term_send_credit(runtime, termID, bytes)
     }
 
     func sendCursorUpdate(kind: String) {

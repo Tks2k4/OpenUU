@@ -141,6 +141,21 @@ final class AppState: ObservableObject {
             }
         }
     }
+    @Published var allowRemoteFiles: Bool = true {
+        didSet {
+            if !isSyncingRequirePinFromCore && allowRemoteFiles != oldValue {
+                hostBridge.setRemoteToolPolicy(allowFiles: allowRemoteFiles, allowTerminal: allowRemoteTerminal, filesRoot: remoteFilesRoot)
+            }
+        }
+    }
+    @Published var allowRemoteTerminal: Bool = false {
+        didSet {
+            if !isSyncingRequirePinFromCore && allowRemoteTerminal != oldValue {
+                hostBridge.setRemoteToolPolicy(allowFiles: allowRemoteFiles, allowTerminal: allowRemoteTerminal, filesRoot: remoteFilesRoot)
+            }
+        }
+    }
+    @Published var remoteFilesRoot: String = ""
     struct PendingPasswordPrompt: Identifiable {
         let id = UUID()
         let device: ManagedRemoteDevice
@@ -1486,9 +1501,15 @@ final class AppState: ObservableObject {
             trustedPeers = mergedTrusted
             deviceBook.syncFromTrustedPeers(mergedTrusted)
         }
-        if requirePinAlways != snap.require_pin_always {
+        if requirePinAlways != snap.require_pin_always
+            || allowRemoteFiles != (snap.allow_remote_files ?? true)
+            || allowRemoteTerminal != (snap.allow_remote_terminal ?? false)
+            || remoteFilesRoot != (snap.remote_files_root ?? "") {
             isSyncingRequirePinFromCore = true
             requirePinAlways = snap.require_pin_always
+            allowRemoteFiles = snap.allow_remote_files ?? true
+            allowRemoteTerminal = snap.allow_remote_terminal ?? false
+            remoteFilesRoot = snap.remote_files_root ?? ""
             isSyncingRequirePinFromCore = false
         }
 

@@ -127,6 +127,27 @@ final class RemotePeerSession: ObservableObject, Identifiable {
     var onPresentNotification: ((_ session: RemotePeerSession, _ bundleID: String, _ appName: String, _ title: String, _ subtitle: String, _ body: String, _ icon: NSImage?) -> Void)?
     var onUpdateDockBadge: ((_ dockKey: String, _ badge: String) -> Void)?
 
+    private lazy var toolsStore: RemoteToolsStore = RemoteToolsStore(
+        deviceName: self.alias,
+        bridge: self.bridge,
+        getLinkLabel: { [weak self] in
+            guard let self, let link = self.link else { return "--" }
+            switch link.tier {
+            case .lan: return "局域网 \(link.rtt)ms"
+            case .wanDirect: return "P2P \(link.rtt)ms"
+            case .wanRelay: return "中继 \(link.rtt)ms"
+            }
+        }
+    )
+
+    func openFileManager(initialPath: String = "") {
+        toolsStore.presentFileManager(initialPath: initialPath)
+    }
+
+    func openRemoteTerminal(cwd: String = "") {
+        toolsStore.presentTerminal(cwd: cwd)
+    }
+
     init(
         id: String,
         sessionIndex: Int,
@@ -313,6 +334,8 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                     if !bid.isEmpty {
                         self.onUpdateDockBadge?(self.dockKey(for: bid), badge)
                     }
+                case "fs_response", "fs_transfer_progress", "term_open_resp", "term_data", "term_close":
+                    self.toolsStore.handleControlEvent(evt)
                 case "file_transfer_progress":
                     let winID = evt.window_id ?? 0
                     let blobID = evt.blob_id ?? ""
@@ -710,6 +733,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
     }
 
     func disconnect() {
+        toolsStore.closeWindows()
         bridge.disconnect()
         cleanupSessionWindows()
         connectingStartedAt = nil

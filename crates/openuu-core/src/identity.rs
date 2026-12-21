@@ -106,6 +106,15 @@ pub struct DeviceConfig {
     /// bypasses PIN authentication via `trusted_peers` (#76).
     #[serde(default)]
     pub require_pin_always: bool,
+    /// Host policy: allow connected clients to browse/manage/transfer files.
+    #[serde(default = "default_true")]
+    pub allow_remote_files: bool,
+    /// Host policy: allow connected clients to open interactive remote terminal (PTY/ConPTY) sessions.
+    #[serde(default)]
+    pub allow_remote_terminal: bool,
+    /// Optional canonical root directory confining remote file manager access (empty = full user filesystem).
+    #[serde(default, deserialize_with = "deserialize_null_string")]
+    pub remote_files_root: String,
     #[serde(default)]
     pub trusted_peers: HashMap<String, TrustedPeer>,
 }
@@ -144,6 +153,9 @@ pub struct DeviceIdentity {
     pub device_code: String,
     pub wan_config: WanConfig,
     pub require_pin_always: bool,
+    pub allow_remote_files: bool,
+    pub allow_remote_terminal: bool,
+    pub remote_files_root: String,
     pub config_path: PathBuf,
     pub trusted_peers: HashMap<String, TrustedPeer>,
 }
@@ -253,6 +265,9 @@ impl DeviceIdentity {
             device_code: device_code.clone(),
             wan_config: wan_config.clone(),
             require_pin_always: false,
+            allow_remote_files: true,
+            allow_remote_terminal: false,
+            remote_files_root: String::new(),
             trusted_peers: HashMap::new(),
         };
         let serialized = serde_json::to_string_pretty(&cfg)
@@ -269,6 +284,9 @@ impl DeviceIdentity {
             device_code,
             wan_config,
             require_pin_always: false,
+            allow_remote_files: true,
+            allow_remote_terminal: false,
+            remote_files_root: String::new(),
             config_path,
             trusted_peers: HashMap::new(),
         })
@@ -345,6 +363,9 @@ impl DeviceIdentity {
             device_code,
             wan_config: cfg.wan_config,
             require_pin_always: cfg.require_pin_always,
+            allow_remote_files: cfg.allow_remote_files,
+            allow_remote_terminal: cfg.allow_remote_terminal,
+            remote_files_root: cfg.remote_files_root,
             config_path: config_path.to_path_buf(),
             trusted_peers: cfg.trusted_peers,
         })
@@ -367,6 +388,9 @@ impl DeviceIdentity {
             device_code,
             wan_config: WanConfig::default(),
             require_pin_always: false,
+            allow_remote_files: true,
+            allow_remote_terminal: false,
+            remote_files_root: String::new(),
             config_path: PathBuf::new(),
             trusted_peers: HashMap::new(),
         })
@@ -483,6 +507,27 @@ impl DeviceIdentity {
         Ok(())
     }
 
+    pub fn set_remote_tool_policy(
+        &mut self,
+        allow_remote_files: bool,
+        allow_remote_terminal: bool,
+        remote_files_root: String,
+    ) -> Result<()> {
+        let prev_files = self.allow_remote_files;
+        let prev_term = self.allow_remote_terminal;
+        let prev_root = self.remote_files_root.clone();
+        self.allow_remote_files = allow_remote_files;
+        self.allow_remote_terminal = allow_remote_terminal;
+        self.remote_files_root = remote_files_root.trim().to_string();
+        if let Err(err) = self.persist_to_disk() {
+            self.allow_remote_files = prev_files;
+            self.allow_remote_terminal = prev_term;
+            self.remote_files_root = prev_root;
+            return Err(err);
+        }
+        Ok(())
+    }
+
     /// Revokes inbound passwordless authorization (`allow_inbound`) for all trusted peers.
     /// Entries that only existed for inbound authorization (no outbound code/ticket) are removed;
     /// bidirectional entries keep their outbound connection metadata with `allow_inbound = false`.
@@ -537,6 +582,9 @@ impl DeviceIdentity {
             cfg.device_code = self.device_code.clone();
             cfg.wan_config = self.wan_config.clone();
             cfg.require_pin_always = self.require_pin_always;
+            cfg.allow_remote_files = self.allow_remote_files;
+            cfg.allow_remote_terminal = self.allow_remote_terminal;
+            cfg.remote_files_root = self.remote_files_root.clone();
             // Merge rather than overwrite `trusted_peers` so concurrent runtimes never wipe paired peers!
             for (k, v) in &self.trusted_peers {
                 let should_replace = cfg
@@ -566,6 +614,9 @@ impl DeviceIdentity {
             device_code: self.device_code.clone(),
             wan_config: self.wan_config.clone(),
             require_pin_always: self.require_pin_always,
+            allow_remote_files: self.allow_remote_files,
+            allow_remote_terminal: self.allow_remote_terminal,
+            remote_files_root: self.remote_files_root.clone(),
             trusted_peers: self.trusted_peers.clone(),
         }
     }

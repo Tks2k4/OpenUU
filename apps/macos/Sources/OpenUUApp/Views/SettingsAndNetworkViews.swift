@@ -59,6 +59,14 @@ struct SecurityAndPermissionsView: View {
                             .toggleStyle(.checkbox)
                             .font(.system(size: 12.5))
 
+                        Toggle("允许远程文件管理（浏览、上传与下载本机文件）", isOn: $state.allowRemoteFiles)
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 12.5))
+
+                        Toggle("允许远程终端（Shell / PTY，仅建议对信任设备开启）", isOn: $state.allowRemoteTerminal)
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 12.5))
+
                         Divider()
 
                         if inboundTrusted.isEmpty {

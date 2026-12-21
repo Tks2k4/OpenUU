@@ -49,6 +49,7 @@ const AUDIO_HEADER_LEN: usize = 18;
 const STREAM_VIDEO: u8 = 0x01;
 const STREAM_AUDIO: u8 = 0x02;
 const STREAM_BLOB: u8 = 0x03;
+const STREAM_FILE_TRANSFER: u8 = 0x04;
 
 #[wasm_bindgen(start)]
 pub fn wasm_init() {
@@ -292,6 +293,54 @@ enum OutgoingControlCmd {
         #[serde(default)]
         mline_index: u32,
     },
+    FsReq {
+        req_id: u64,
+        op: String,
+        #[serde(default)]
+        path: String,
+        #[serde(default)]
+        show_hidden: bool,
+        #[serde(default)]
+        from_path: String,
+        #[serde(default)]
+        to_path: String,
+        #[serde(default)]
+        recursive: bool,
+        #[serde(default)]
+        max_bytes: u32,
+        #[serde(default)]
+        transfer_id: String,
+        #[serde(default)]
+        offset: u64,
+    },
+    TermOpen {
+        term_id: u32,
+        cols: u32,
+        rows: u32,
+        #[serde(default)]
+        shell: String,
+        #[serde(default)]
+        cwd: String,
+    },
+    TermData {
+        term_id: u32,
+        #[serde(default)]
+        data_b64: String,
+        #[serde(default)]
+        text: String,
+    },
+    TermResize {
+        term_id: u32,
+        cols: u32,
+        rows: u32,
+    },
+    TermClose {
+        term_id: u32,
+    },
+    TermCredit {
+        term_id: u32,
+        credit_bytes: u32,
+    },
 }
 
 fn default_fps() -> u32 {
@@ -498,6 +547,94 @@ fn cmd_json_to_envelope(cmd_json: &str) -> Result<pb::ControlEnvelope, String> {
             mid,
             mline_index,
         }),
+        OutgoingControlCmd::FsReq {
+            req_id,
+            op,
+            path,
+            show_hidden,
+            from_path,
+            to_path,
+            recursive,
+            max_bytes,
+            transfer_id,
+            offset,
+        } => {
+            let fs_op = match op.as_str() {
+                "get_roots" => pb::fs_request::Op::GetRoots(pb::FsGetRootsReq {}),
+                "list_dir" => pb::fs_request::Op::ListDir(pb::FsListDirReq { path, show_hidden }),
+                "stat" => pb::fs_request::Op::Stat(pb::FsStatReq { path }),
+                "mkdir" => pb::fs_request::Op::Mkdir(pb::FsMkdirReq { path }),
+                "rename" => pb::fs_request::Op::Rename(pb::FsRenameReq { from_path, to_path }),
+                "delete" => pb::fs_request::Op::Delete(pb::FsDeleteReq { path, recursive }),
+                "preview" => pb::fs_request::Op::Preview(pb::FsPreviewReq { path, max_bytes }),
+                "download" => pb::fs_request::Op::Download(pb::FsDownloadReq {
+                    transfer_id,
+                    path,
+                    offset,
+                    max_bytes: max_bytes as u64,
+                }),
+                "cancel_transfer" => {
+                    pb::fs_request::Op::CancelTransfer(pb::FsCancelTransferReq { transfer_id })
+                }
+                other => return Err(format!("unknown fs op: {other}")),
+            };
+            pb::control_envelope::Payload::FsReq(pb::FsRequest {
+                req_id,
+                op: Some(fs_op),
+            })
+        }
+        OutgoingControlCmd::TermOpen {
+            term_id,
+            cols,
+            rows,
+            shell,
+            cwd,
+        } => pb::control_envelope::Payload::TermOpen(pb::TermOpenRequest {
+            term_id,
+            cols,
+            rows,
+            shell,
+            cwd,
+        }),
+        OutgoingControlCmd::TermData {
+            term_id,
+            data_b64,
+            text,
+        } => {
+            let data = if !data_b64.is_empty() {
+                BASE64_STD.decode(&data_b64).unwrap_or_default()
+            } else {
+                text.into_bytes()
+            };
+            pb::control_envelope::Payload::TermData(pb::TermData {
+                term_id,
+                data,
+                seq: 0,
+            })
+        }
+        OutgoingControlCmd::TermResize {
+            term_id,
+            cols,
+            rows,
+        } => pb::control_envelope::Payload::TermResize(pb::TermResize {
+            term_id,
+            cols,
+            rows,
+        }),
+        OutgoingControlCmd::TermClose { term_id } => {
+            pb::control_envelope::Payload::TermClose(pb::TermClose {
+                term_id,
+                exit_code: 0,
+                reason: "client_closed".into(),
+            })
+        }
+        OutgoingControlCmd::TermCredit {
+            term_id,
+            credit_bytes,
+        } => pb::control_envelope::Payload::TermCredit(pb::TermFlowCredit {
+            term_id,
+            credit_bytes,
+        }),
     };
     Ok(pb::ControlEnvelope {
         seq,
@@ -604,6 +741,51 @@ enum IncomingControlEventJson {
         sdp_or_candidate: String,
         mid: String,
         mline_index: u32,
+    },
+    FsResponse {
+        req_id: u64,
+        ok: bool,
+        error: String,
+        result_kind: String,
+        result_json: serde_json::Value,
+    },
+    FsTransferProgress {
+        transfer_id: String,
+        direction: u32,
+        remote_path: String,
+        filename: String,
+        total_bytes: u64,
+        transferred_bytes: u64,
+        offset: u64,
+        state: u32,
+        error: String,
+        link_mode: String,
+    },
+    FsDownloadChunk {
+        transfer_id: String,
+        filename: String,
+        remote_path: String,
+        offset: u64,
+        total_bytes: u64,
+        data_b64: String,
+        done: bool,
+    },
+    TermOpenResp {
+        term_id: u32,
+        ok: bool,
+        error: String,
+        shell_name: String,
+        cwd: String,
+    },
+    TermData {
+        term_id: u32,
+        data_b64: String,
+        seq: u64,
+    },
+    TermClose {
+        term_id: u32,
+        exit_code: i32,
+        reason: String,
     },
     Other {
         debug: String,
@@ -732,6 +914,115 @@ fn envelope_to_json(env: &pb::ControlEnvelope) -> String {
                 sdp_or_candidate: ws.sdp_or_candidate.clone(),
                 mid: ws.mid.clone(),
                 mline_index: ws.mline_index,
+            }
+        }
+        Some(pb::control_envelope::Payload::FsResp(resp)) => {
+            let (result_kind, result_json) = match &resp.result {
+                Some(pb::fs_response::Result::Roots(r)) => (
+                    "roots".to_string(),
+                    serde_json::json!({
+                        "home_path": r.home_path,
+                        "path_separator": r.path_separator,
+                        "host_os": r.host_os,
+                        "restricted_root": r.restricted_root,
+                        "roots": r.roots.iter().map(|e| serde_json::json!({
+                            "label": e.label,
+                            "path": e.path,
+                            "kind": e.kind,
+                        })).collect::<Vec<_>>(),
+                    }),
+                ),
+                Some(pb::fs_response::Result::ListDir(l)) => (
+                    "list_dir".to_string(),
+                    serde_json::json!({
+                        "path": l.path,
+                        "parent_path": l.parent_path,
+                        "entries": l.entries.iter().map(|e| serde_json::json!({
+                            "name": e.name,
+                            "path": e.path,
+                            "is_dir": e.is_dir,
+                            "is_symlink": e.is_symlink,
+                            "size": e.size,
+                            "modified_ms": e.modified_ms,
+                            "readonly": e.readonly,
+                        })).collect::<Vec<_>>(),
+                    }),
+                ),
+                Some(pb::fs_response::Result::Stat(s)) => (
+                    "stat".to_string(),
+                    serde_json::json!({
+                        "entry": s.entry.as_ref().map(|e| serde_json::json!({
+                            "name": e.name,
+                            "path": e.path,
+                            "is_dir": e.is_dir,
+                            "is_symlink": e.is_symlink,
+                            "size": e.size,
+                            "modified_ms": e.modified_ms,
+                            "readonly": e.readonly,
+                        })),
+                    }),
+                ),
+                Some(pb::fs_response::Result::Preview(p)) => (
+                    "preview".to_string(),
+                    serde_json::json!({
+                        "path": p.path,
+                        "mime_type": p.mime_type,
+                        "data_b64": BASE64_STD.encode(&p.data),
+                        "truncated": p.truncated,
+                        "total_size": p.total_size,
+                    }),
+                ),
+                Some(pb::fs_response::Result::TransferAck(a)) => (
+                    "transfer_ack".to_string(),
+                    serde_json::json!({
+                        "transfer_id": a.transfer_id,
+                        "total_size": a.total_size,
+                        "accepted_offset": a.accepted_offset,
+                    }),
+                ),
+                None => ("none".to_string(), serde_json::Value::Null),
+            };
+            IncomingControlEventJson::FsResponse {
+                req_id: resp.req_id,
+                ok: resp.ok,
+                error: resp.error.clone(),
+                result_kind,
+                result_json,
+            }
+        }
+        Some(pb::control_envelope::Payload::FileTransferProgress(fp)) => {
+            IncomingControlEventJson::FsTransferProgress {
+                transfer_id: fp.transfer_id.clone(),
+                direction: fp.direction,
+                remote_path: fp.remote_path.clone(),
+                filename: fp.filename.clone(),
+                total_bytes: fp.total_bytes,
+                transferred_bytes: fp.transferred_bytes,
+                offset: fp.offset,
+                state: fp.state,
+                error: fp.error.clone(),
+                link_mode: fp.link_mode.clone(),
+            }
+        }
+        Some(pb::control_envelope::Payload::TermOpenResp(tr)) => {
+            IncomingControlEventJson::TermOpenResp {
+                term_id: tr.term_id,
+                ok: tr.ok,
+                error: tr.error.clone(),
+                shell_name: tr.shell_name.clone(),
+                cwd: tr.cwd.clone(),
+            }
+        }
+        Some(pb::control_envelope::Payload::TermData(td)) => IncomingControlEventJson::TermData {
+            term_id: td.term_id,
+            data_b64: BASE64_STD.encode(&td.data),
+            seq: td.seq,
+        },
+        Some(pb::control_envelope::Payload::TermClose(tc)) => {
+            IncomingControlEventJson::TermClose {
+                term_id: tc.term_id,
+                exit_code: tc.exit_code,
+                reason: tc.reason.clone(),
             }
         }
         other => IncomingControlEventJson::Other {
@@ -880,6 +1171,10 @@ struct HelloAckJson {
     os: String,
     public_key: String,
     remote_endpoint_id: String,
+    supports_files: bool,
+    supports_terminal: bool,
+    files_enabled: bool,
+    terminal_enabled: bool,
 }
 
 fn encode_framed_control(env: &pb::ControlEnvelope) -> Result<Vec<u8>, String> {
@@ -1103,6 +1398,10 @@ impl OpenUUIrohSession {
             os: ack.os,
             public_key: ack.public_key,
             remote_endpoint_id: conn.remote_id().to_string(),
+            supports_files: ack.supports_files,
+            supports_terminal: ack.supports_terminal,
+            files_enabled: ack.files_enabled,
+            terminal_enabled: ack.terminal_enabled,
         })
         .unwrap_or_else(|_| "{}".to_string());
 
@@ -1135,10 +1434,11 @@ impl OpenUUIrohSession {
             }
         });
 
-        // Background unidirectional media acceptor (iroh-relay fallback video & audio streams)
+        // Background unidirectional media & file-download acceptor
         let conn_uni = conn.clone();
         let on_vid_cb = Arc::new(on_video);
         let on_aud_cb = Arc::new(on_audio);
+        let on_ctrl_for_uni = Arc::new(on_control);
         // All windows share this relay. WebRTC data channels bypass this reader.
         let meter = Rc::new(RefCell::new(delivery::DeliveryMeter::default()));
         let feedback_tx = ctrl_tx.downgrade();
@@ -1148,6 +1448,7 @@ impl OpenUUIrohSession {
                     Ok(mut stream) => {
                         let vid_cb = Arc::clone(&on_vid_cb);
                         let aud_cb = Arc::clone(&on_aud_cb);
+                        let ctrl_cb = Arc::clone(&on_ctrl_for_uni);
                         let meter = Rc::clone(&meter);
                         let feedback_tx = feedback_tx.clone();
                         spawn_local(async move {
@@ -1223,6 +1524,89 @@ impl OpenUUIrohSession {
                                         args.push(&JsValue::from(ts_us as f64));
                                         args.push(&arr.into());
                                         let _ = aud_cb.apply(&JsValue::NULL, &args);
+                                    }
+                                }
+                                STREAM_FILE_TRANSFER => {
+                                    let mut dir_buf = [0u8; 1];
+                                    if stream.read_exact(&mut dir_buf).await.is_err() {
+                                        return;
+                                    }
+                                    let mut tid_len_buf = [0u8; 2];
+                                    if stream.read_exact(&mut tid_len_buf).await.is_err() {
+                                        return;
+                                    }
+                                    let tid_len = u16::from_be_bytes(tid_len_buf) as usize;
+                                    let mut tid_buf = vec![0u8; tid_len];
+                                    if stream.read_exact(&mut tid_buf).await.is_err() {
+                                        return;
+                                    }
+                                    let transfer_id = String::from_utf8_lossy(&tid_buf).to_string();
+
+                                    let mut rpath_len_buf = [0u8; 2];
+                                    if stream.read_exact(&mut rpath_len_buf).await.is_err() {
+                                        return;
+                                    }
+                                    let rpath_len = u16::from_be_bytes(rpath_len_buf) as usize;
+                                    let mut rpath_buf = vec![0u8; rpath_len];
+                                    if stream.read_exact(&mut rpath_buf).await.is_err() {
+                                        return;
+                                    }
+                                    let remote_path = String::from_utf8_lossy(&rpath_buf).to_string();
+
+                                    let mut sizes_buf = [0u8; 24];
+                                    if stream.read_exact(&mut sizes_buf).await.is_err() {
+                                        return;
+                                    }
+                                    let offset = u64::from_be_bytes(sizes_buf[0..8].try_into().unwrap());
+                                    let total_size = u64::from_be_bytes(sizes_buf[8..16].try_into().unwrap());
+                                    let body_len = u64::from_be_bytes(sizes_buf[16..24].try_into().unwrap());
+                                    let filename = remote_path
+                                        .rsplit(['/', '\\'])
+                                        .next()
+                                        .filter(|s| !s.is_empty())
+                                        .unwrap_or("download.bin")
+                                        .to_string();
+
+                                    let mut remaining = body_len;
+                                    let mut received = 0u64;
+                                    let mut buf = vec![0u8; 128 * 1024];
+                                    while remaining > 0 {
+                                        let to_read = (remaining as usize).min(buf.len());
+                                        match stream.read(&mut buf[..to_read]).await {
+                                            Ok(Some(n)) if n > 0 => {
+                                                let chunk_off = offset + received;
+                                                remaining -= n as u64;
+                                                received += n as u64;
+                                                let done = remaining == 0;
+                                                let evt = IncomingControlEventJson::FsDownloadChunk {
+                                                    transfer_id: transfer_id.clone(),
+                                                    filename: filename.clone(),
+                                                    remote_path: remote_path.clone(),
+                                                    offset: chunk_off,
+                                                    total_bytes: total_size,
+                                                    data_b64: BASE64_STD.encode(&buf[..n]),
+                                                    done,
+                                                };
+                                                if let Ok(json) = serde_json::to_string(&evt) {
+                                                    let _ = ctrl_cb.call1(&JsValue::NULL, &JsValue::from_str(&json));
+                                                }
+                                            }
+                                            _ => break,
+                                        }
+                                    }
+                                    if body_len == 0 {
+                                        let evt = IncomingControlEventJson::FsDownloadChunk {
+                                            transfer_id,
+                                            filename,
+                                            remote_path,
+                                            offset,
+                                            total_bytes: total_size,
+                                            data_b64: String::new(),
+                                            done: true,
+                                        };
+                                        if let Ok(json) = serde_json::to_string(&evt) {
+                                            let _ = ctrl_cb.call1(&JsValue::NULL, &JsValue::from_str(&json));
+                                        }
                                     }
                                 }
                                 _ => {}
@@ -1309,6 +1693,57 @@ impl OpenUUIrohSession {
                 .write_all(chunk)
                 .await
                 .map_err(|e| js_err(format!("blob body write failed: {e}")))?;
+        }
+        let _ = stream.finish();
+        Ok(())
+    }
+
+    /// Streams a browser file upload over `StreamType::FileTransfer (0x04)` directly to `remote_path` on Host.
+    pub async fn send_file_transfer(
+        &self,
+        transfer_id: String,
+        remote_path: String,
+        offset: u64,
+        total_size: u64,
+        data: Uint8Array,
+    ) -> Result<(), JsValue> {
+        let Some(conn) = &self.conn else {
+            return Err(js_err("session closed"));
+        };
+        let bytes = data.to_vec();
+        let body_len = bytes.len() as u64;
+        let tid_bytes = transfer_id.as_bytes();
+        let rpath_bytes = remote_path.as_bytes();
+        if tid_bytes.len() > u16::MAX as usize || rpath_bytes.len() > u16::MAX as usize {
+            return Err(js_err("file transfer header too long"));
+        }
+
+        let mut stream = conn
+            .open_uni()
+            .await
+            .map_err(|e| js_err(format!("open file transfer stream failed: {e}")))?;
+
+        let mut header =
+            Vec::with_capacity(1 + 1 + 2 + tid_bytes.len() + 2 + rpath_bytes.len() + 24);
+        header.push(STREAM_FILE_TRANSFER);
+        header.push(0); // direction = 0 (Upload Client -> Host)
+        header.extend_from_slice(&(tid_bytes.len() as u16).to_be_bytes());
+        header.extend_from_slice(tid_bytes);
+        header.extend_from_slice(&(rpath_bytes.len() as u16).to_be_bytes());
+        header.extend_from_slice(rpath_bytes);
+        header.extend_from_slice(&offset.to_be_bytes());
+        header.extend_from_slice(&total_size.to_be_bytes());
+        header.extend_from_slice(&body_len.to_be_bytes());
+
+        stream
+            .write_all(&header)
+            .await
+            .map_err(|e| js_err(format!("file transfer header write failed: {e}")))?;
+        for chunk in bytes.chunks(64 * 1024) {
+            stream
+                .write_all(chunk)
+                .await
+                .map_err(|e| js_err(format!("file transfer body write failed: {e}")))?;
         }
         let _ = stream.finish();
         Ok(())
@@ -1407,6 +1842,10 @@ mod interop_tests {
                     device_name: "Test Mac".into(),
                     os: "macos".into(),
                     public_key: String::new(),
+                    supports_files: true,
+                    supports_terminal: true,
+                    files_enabled: true,
+                    terminal_enabled: true,
                 })),
             };
             let ack_bytes = encode_framed_control(&ack).unwrap();
