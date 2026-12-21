@@ -21,8 +21,8 @@ use crate::host::platform::{
     HostWindowSnapshot, GNOME_BRIDGE_DBUS_IFACE, GNOME_BRIDGE_DBUS_NAME, GNOME_BRIDGE_DBUS_PATH,
 };
 use crate::media::video_encoder::{
-    apply_pipewire_params, is_annexb_keyframe, EncodedFrameCallback, PipeWireVideoEncoder,
-    StreamEncodeParams,
+    apply_pipewire_params, build_encoder_candidates, is_annexb_keyframe, mark_encoder_failed,
+    pop_pipeline_bus_error, EncodedFrameCallback, PipeWireVideoEncoder, StreamEncodeParams,
 };
 use crate::models::{VIDEO_CODEC_H264, VIDEO_FLAG_KEYFRAME};
 
@@ -327,6 +327,7 @@ pub enum GnomeWindowStreamHandle {
     PortalCropped {
         pipeline: gst::Pipeline,
         videocrop: gst::Element,
+        input_format: &'static str,
         params: Mutex<StreamEncodeParams>,
         stopped: Arc<AtomicBool>,
     },
@@ -348,92 +349,115 @@ impl GnomeWindowStreamHandle {
     ) -> Result<Self, String> {
         let _ = gst::init();
         let (left, right, top, bottom) = compute_crop_margins(mon_w, mon_h, win_snap);
-        let gop = (params.fps * 2).max(30);
-        let bps = params.bitrate_kbps * 1000;
+        let candidates =
+            build_encoder_candidates(VIDEO_CODEC_H264, params.bitrate_kbps, params.fps)?;
 
-        let enc_elem = if gst::ElementFactory::find("vah264lpenc").is_some() {
-            format!(
-                "vah264lpenc name=codec bitrate={} key-int-max={gop}",
-                params.bitrate_kbps
-            )
-        } else if gst::ElementFactory::find("vah264enc").is_some() {
-            format!(
-                "vah264enc name=codec bitrate={} key-int-max={gop}",
-                params.bitrate_kbps
-            )
-        } else if gst::ElementFactory::find("openh264enc").is_some() {
-            format!(
-                "openh264enc name=codec bitrate={bps} gop-size={gop} complexity=low usage-type=screen ! video/x-h264,profile=constrained-baseline"
-            )
-        } else {
-            format!(
-                "x264enc name=codec bitrate={} key-int-max={gop} tune=zerolatency speed-preset=ultrafast bframes=0",
-                params.bitrate_kbps
-            )
-        };
+        let mut last_err = String::from("no cropped encoder candidate succeeded");
+        for cand in candidates {
+            let desc = format!(
+                "pipewiresrc fd={portal_fd} path={portal_node_id} do-timestamp=true keepalive-time=1000 ! \
+                 videorate name=pace drop-only=true max-rate={} ! \
+                 videocrop name=crop left={left} right={right} top={top} bottom={bottom} ! \
+                 videoscale ! videoconvert ! capsfilter name=scaled caps=\"video/x-raw,format={},width={},height={}\" ! \
+                 {} ! appsink name=sink sync=false max-buffers=4 drop=true emit-signals=true",
+                params.fps, cand.input_format, params.enc_w, params.enc_h, cand.stage
+            );
 
-        let desc = format!(
-            "pipewiresrc fd={portal_fd} path={portal_node_id} do-timestamp=true keepalive-time=1000 ! \
-             videorate name=pace drop-only=true max-rate={} ! \
-             videocrop name=crop left={left} right={right} top={top} bottom={bottom} ! \
-             videoscale ! videoconvert ! capsfilter name=scaled caps=\"video/x-raw,format=I420,width={},height={}\" ! \
-             {enc_elem} ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
-             appsink name=sink sync=false max-buffers=4 drop=true emit-signals=true",
-            params.fps, params.enc_w, params.enc_h
-        );
+            let elem = match gst::parse::launch(&desc) {
+                Ok(e) => e,
+                Err(e) => {
+                    last_err = format!("{} cropped launch error: {e}", cand.name);
+                    tracing::warn!("GNOME cropped encoder '{}' failed ({last_err}); trying fallback", cand.name);
+                    mark_encoder_failed(cand.name);
+                    continue;
+                }
+            };
+            let pipeline = match elem.dynamic_cast::<gst::Pipeline>() {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = e.set_state(gst::State::Null);
+                    last_err = format!("{} pipeline cast failed", cand.name);
+                    mark_encoder_failed(cand.name);
+                    continue;
+                }
+            };
+            let Some(videocrop) = pipeline.by_name("crop") else {
+                let _ = pipeline.set_state(gst::State::Null);
+                last_err = format!("{} missing videocrop", cand.name);
+                mark_encoder_failed(cand.name);
+                continue;
+            };
+            let Some(appsink) = pipeline
+                .by_name("sink")
+                .and_then(|e| e.dynamic_cast::<gst_app::AppSink>().ok())
+            else {
+                let _ = pipeline.set_state(gst::State::Null);
+                last_err = format!("{} missing appsink", cand.name);
+                mark_encoder_failed(cand.name);
+                continue;
+            };
 
-        let elem = gst::parse::launch(&desc).map_err(|e| format!("cropped launch error: {e}"))?;
-        let pipeline = elem
-            .dynamic_cast::<gst::Pipeline>()
-            .map_err(|_| "pipeline cast failed".to_string())?;
-        let videocrop = pipeline
-            .by_name("crop")
-            .ok_or_else(|| "missing videocrop".to_string())?;
-        let appsink = pipeline
-            .by_name("sink")
-            .and_then(|e| e.dynamic_cast::<gst_app::AppSink>().ok())
-            .ok_or_else(|| "missing appsink".to_string())?;
+            let stopped = Arc::new(AtomicBool::new(false));
+            let stop_cb = stopped.clone();
+            let actual_codec = cand.codec;
+            let rep_w = params.reported_w;
+            let rep_h = params.reported_h;
+            let on_encoded_cb = on_encoded.clone();
 
-        let stopped = Arc::new(AtomicBool::new(false));
-        let stop_cb = stopped.clone();
-        let rep_w = params.reported_w;
-        let rep_h = params.reported_h;
+            appsink.set_callbacks(
+                gst_app::AppSinkCallbacks::builder()
+                    .new_sample(move |sink| {
+                        if stop_cb.load(Ordering::Relaxed) {
+                            return Err(gst::FlowError::Eos);
+                        }
+                        let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                        let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
+                        let is_delta = buffer.flags().contains(gst::BufferFlags::DELTA_UNIT);
+                        let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
+                        let data = map.as_slice();
+                        if !data.is_empty() {
+                            let kf = !is_delta || is_annexb_keyframe(actual_codec, data);
+                            let flags = if kf { VIDEO_FLAG_KEYFRAME } else { 0 };
+                            let ts = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_micros() as u64)
+                                .unwrap_or(0);
+                            on_encoded_cb(actual_codec, flags, window_id, ts, rep_w, rep_h, data);
+                        }
+                        Ok(gst::FlowSuccess::Ok)
+                    })
+                    .build(),
+            );
 
-        appsink.set_callbacks(
-            gst_app::AppSinkCallbacks::builder()
-                .new_sample(move |sink| {
-                    if stop_cb.load(Ordering::Relaxed) {
-                        return Err(gst::FlowError::Eos);
-                    }
-                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-                    let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
-                    let is_delta = buffer.flags().contains(gst::BufferFlags::DELTA_UNIT);
-                    let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
-                    let data = map.as_slice();
-                    if !data.is_empty() {
-                        let kf = !is_delta || is_annexb_keyframe(VIDEO_CODEC_H264, data);
-                        let flags = if kf { VIDEO_FLAG_KEYFRAME } else { 0 };
-                        let ts = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|d| d.as_micros() as u64)
-                            .unwrap_or(0);
-                        on_encoded(VIDEO_CODEC_H264, flags, window_id, ts, rep_w, rep_h, data);
-                    }
-                    Ok(gst::FlowSuccess::Ok)
-                })
-                .build(),
-        );
+            if let Err(e) = pipeline.set_state(gst::State::Playing) {
+                let bus_err = pop_pipeline_bus_error(&pipeline)
+                    .map(|b| format!("; bus: {b}"))
+                    .unwrap_or_default();
+                let _ = pipeline.set_state(gst::State::Null);
+                last_err = format!("{} cropped pipeline play failed: {e}{bus_err}", cand.name);
+                tracing::warn!("GNOME cropped encoder '{}' failed ({last_err}); trying fallback", cand.name);
+                mark_encoder_failed(cand.name);
+                continue;
+            }
 
-        pipeline
-            .set_state(gst::State::Playing)
-            .map_err(|e| format!("cropped pipeline play failed: {e}"))?;
+            if let Some(bus_err) = pop_pipeline_bus_error(&pipeline) {
+                let _ = pipeline.set_state(gst::State::Null);
+                last_err = format!("{} cropped bus error: {bus_err}", cand.name);
+                tracing::warn!("GNOME cropped encoder '{}' failed ({last_err}); trying fallback", cand.name);
+                mark_encoder_failed(cand.name);
+                continue;
+            }
 
-        Ok(Self::PortalCropped {
-            pipeline,
-            videocrop,
-            params: Mutex::new(params),
-            stopped,
-        })
+            return Ok(Self::PortalCropped {
+                pipeline,
+                videocrop,
+                input_format: cand.input_format,
+                params: Mutex::new(params),
+                stopped,
+            });
+        }
+
+        Err(last_err)
     }
 
     pub fn update_crop(&self, mon_w: u32, mon_h: u32, win_snap: &HostWindowSnapshot) {
@@ -450,9 +474,12 @@ impl GnomeWindowStreamHandle {
         match self {
             Self::MutterDirect { encoder, .. } => encoder.apply_params(next),
             Self::PortalCropped {
-                pipeline, params, ..
+                pipeline,
+                input_format,
+                params,
+                ..
             } => {
-                apply_pipewire_params(pipeline, params, next);
+                apply_pipewire_params(pipeline, params, input_format, next);
             }
         }
     }

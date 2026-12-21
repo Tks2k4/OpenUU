@@ -726,29 +726,34 @@ impl HostSessionCoordinator {
                         sess.effective_quality(),
                     );
                     let cb = self.make_video_sender_cb();
-                    if let Ok(enc) = PipeWireVideoEncoder::new(
+                    match PipeWireVideoEncoder::new(
                         FULL_DESKTOP_WINDOW_ID,
                         grant.pipewire_node_id,
                         Some(grant.pipewire_raw_fd),
                         params,
                         cb,
                     ) {
-                        sess.wayland_fs_encoder = Some(Arc::new(enc));
-                        let topo = vec![WindowTopologyItem {
-                            window_id: FULL_DESKTOP_WINDOW_ID,
-                            parent_window_id: 0,
-                            kind: 0,
-                            rel_x: 0.0,
-                            rel_y: 0.0,
-                            width: grant.logical_width as f32,
-                            height: grant.logical_height as f32,
-                            scale_factor: 1.0,
-                            title: "Linux Wayland Desktop".to_string(),
-                            z_order: 0,
-                            icon_png_b64: String::new(),
-                        }];
-                        let _ = self.bridge.send_window_topology(&topo);
-                        sess.last_topology = topo;
+                        Ok(enc) => {
+                            sess.wayland_fs_encoder = Some(Arc::new(enc));
+                            let topo = vec![WindowTopologyItem {
+                                window_id: FULL_DESKTOP_WINDOW_ID,
+                                parent_window_id: 0,
+                                kind: 0,
+                                rel_x: 0.0,
+                                rel_y: 0.0,
+                                width: grant.logical_width as f32,
+                                height: grant.logical_height as f32,
+                                scale_factor: 1.0,
+                                title: "Linux Wayland Desktop".to_string(),
+                                z_order: 0,
+                                icon_png_b64: String::new(),
+                            }];
+                            let _ = self.bridge.send_window_topology(&topo);
+                            sess.last_topology = topo;
+                        }
+                        Err(err) => {
+                            tracing::error!("Wayland full-screen encoder init failed: {err}");
+                        }
                     }
                 }
             }
@@ -1096,6 +1101,7 @@ impl HostSessionCoordinator {
     /// - GNOME Wayland multi-window topology & per-window PipeWire stream management
     fn x11_and_topology_worker_loop(self: Arc<Self>) {
         let mut x11_slots: HashMap<u32, X11StreamSlot> = HashMap::new();
+        let mut encoder_retry_after: HashMap<u32, Instant> = HashMap::new();
         let cb = self.make_video_sender_cb();
 
         while !self.closed.load(Ordering::Relaxed) {
@@ -1148,6 +1154,7 @@ impl HostSessionCoordinator {
 
             if !is_full && shared_apps.is_empty() && target_wids.is_empty() {
                 x11_slots.clear();
+                encoder_retry_after.clear();
                 thread::sleep(Duration::from_millis(45));
                 continue;
             }
@@ -1165,6 +1172,7 @@ impl HostSessionCoordinator {
                     if is_full {
                         // X11 Full-Screen Capture
                         x11_slots.retain(|&k, _| k == FULL_DESKTOP_WINDOW_ID);
+                        encoder_retry_after.retain(|&k, _| k == FULL_DESKTOP_WINDOW_ID);
                         if let Ok(cap) = x11.capture_fullscreen() {
                             let params = compute_stream_params(
                                 cap.width as f32,
@@ -1190,44 +1198,70 @@ impl HostSessionCoordinator {
                             };
 
                             if need_recreate {
-                                x11_slots.remove(&FULL_DESKTOP_WINDOW_ID);
-                                if let Ok(enc) = BgraVideoEncoder::new(
-                                    FULL_DESKTOP_WINDOW_ID,
-                                    cap.width,
-                                    cap.height,
-                                    params,
-                                    cb.clone(),
-                                ) {
-                                    x11_slots.insert(
+                                let in_backoff = encoder_retry_after
+                                    .get(&FULL_DESKTOP_WINDOW_ID)
+                                    .is_some_and(|t| Instant::now() < *t);
+                                if !in_backoff {
+                                    x11_slots.remove(&FULL_DESKTOP_WINDOW_ID);
+                                    match BgraVideoEncoder::new(
                                         FULL_DESKTOP_WINDOW_ID,
-                                        X11StreamSlot {
-                                            encoder: enc,
-                                            last_w: cap.width,
-                                            last_h: cap.height,
-                                            force_kf: true,
-                                        },
-                                    );
+                                        cap.width,
+                                        cap.height,
+                                        params,
+                                        cb.clone(),
+                                    ) {
+                                        Ok(enc) => {
+                                            encoder_retry_after.remove(&FULL_DESKTOP_WINDOW_ID);
+                                            x11_slots.insert(
+                                                FULL_DESKTOP_WINDOW_ID,
+                                                X11StreamSlot {
+                                                    encoder: enc,
+                                                    last_w: cap.width,
+                                                    last_h: cap.height,
+                                                    force_kf: true,
+                                                },
+                                            );
+                                        }
+                                        Err(err) => {
+                                            tracing::error!(
+                                                "Failed to create X11 full-screen video encoder: {err}"
+                                            );
+                                            encoder_retry_after.insert(
+                                                FULL_DESKTOP_WINDOW_ID,
+                                                Instant::now() + Duration::from_secs(3),
+                                            );
+                                        }
+                                    }
+                                    let topo = vec![WindowTopologyItem {
+                                        window_id: FULL_DESKTOP_WINDOW_ID,
+                                        parent_window_id: 0,
+                                        kind: 0,
+                                        rel_x: 0.0,
+                                        rel_y: 0.0,
+                                        width: cap.width as f32,
+                                        height: cap.height as f32,
+                                        scale_factor: 1.0,
+                                        title: "Linux X11 Desktop".to_string(),
+                                        z_order: 0,
+                                        icon_png_b64: String::new(),
+                                    }];
+                                    self.publish_topology_if_changed(topo, HashMap::new());
                                 }
-                                let topo = vec![WindowTopologyItem {
-                                    window_id: FULL_DESKTOP_WINDOW_ID,
-                                    parent_window_id: 0,
-                                    kind: 0,
-                                    rel_x: 0.0,
-                                    rel_y: 0.0,
-                                    width: cap.width as f32,
-                                    height: cap.height as f32,
-                                    scale_factor: 1.0,
-                                    title: "Linux X11 Desktop".to_string(),
-                                    z_order: 0,
-                                    icon_png_b64: String::new(),
-                                }];
-                                self.publish_topology_if_changed(topo, HashMap::new());
                             }
 
+                            let mut drop_broken = false;
                             if let Some(slot) = x11_slots.get_mut(&FULL_DESKTOP_WINDOW_ID) {
                                 let force = slot.force_kf;
                                 slot.force_kf = false;
-                                let _ = slot.encoder.push_bgrx_frame(&cap.bgrx, force);
+                                if let Err(err) = slot.encoder.push_bgrx_frame(&cap.bgrx, force) {
+                                    tracing::warn!(
+                                        "X11 full-screen encoder push failed ({err}); recreating encoder"
+                                    );
+                                    drop_broken = true;
+                                }
+                            }
+                            if drop_broken {
+                                x11_slots.remove(&FULL_DESKTOP_WINDOW_ID);
                             }
                         }
                     } else {
@@ -1257,6 +1291,7 @@ impl HostSessionCoordinator {
                         let active_ids: HashSet<u32> =
                             selected_wins.iter().map(|w| w.window_id).collect();
                         x11_slots.retain(|wid, _| active_ids.contains(wid));
+                        encoder_retry_after.retain(|wid, _| active_ids.contains(wid));
 
                         for win in &selected_wins {
                             if win.is_minimized {
@@ -1289,30 +1324,58 @@ impl HostSessionCoordinator {
                             };
 
                             if need_recreate {
-                                x11_slots.remove(&win.window_id);
-                                if let Ok(enc) = BgraVideoEncoder::new(
-                                    win.window_id,
-                                    cap.width,
-                                    cap.height,
-                                    params,
-                                    cb.clone(),
-                                ) {
-                                    x11_slots.insert(
+                                let in_backoff = encoder_retry_after
+                                    .get(&win.window_id)
+                                    .is_some_and(|t| Instant::now() < *t);
+                                if !in_backoff {
+                                    x11_slots.remove(&win.window_id);
+                                    match BgraVideoEncoder::new(
                                         win.window_id,
-                                        X11StreamSlot {
-                                            encoder: enc,
-                                            last_w: cap.width,
-                                            last_h: cap.height,
-                                            force_kf: true,
-                                        },
-                                    );
+                                        cap.width,
+                                        cap.height,
+                                        params,
+                                        cb.clone(),
+                                    ) {
+                                        Ok(enc) => {
+                                            encoder_retry_after.remove(&win.window_id);
+                                            x11_slots.insert(
+                                                win.window_id,
+                                                X11StreamSlot {
+                                                    encoder: enc,
+                                                    last_w: cap.width,
+                                                    last_h: cap.height,
+                                                    force_kf: true,
+                                                },
+                                            );
+                                        }
+                                        Err(err) => {
+                                            tracing::error!(
+                                                "Failed to create X11 video encoder for window {}: {err}",
+                                                win.window_id
+                                            );
+                                            encoder_retry_after.insert(
+                                                win.window_id,
+                                                Instant::now() + Duration::from_secs(3),
+                                            );
+                                        }
+                                    }
                                 }
                             }
 
+                            let mut drop_broken = false;
                             if let Some(slot) = x11_slots.get_mut(&win.window_id) {
                                 let force = slot.force_kf;
                                 slot.force_kf = false;
-                                let _ = slot.encoder.push_bgrx_frame(&cap.bgrx, force);
+                                if let Err(err) = slot.encoder.push_bgrx_frame(&cap.bgrx, force) {
+                                    tracing::warn!(
+                                        "X11 video encoder push failed for window {} ({err}); recreating encoder",
+                                        win.window_id
+                                    );
+                                    drop_broken = true;
+                                }
+                            }
+                            if drop_broken {
+                                x11_slots.remove(&win.window_id);
                             }
                         }
                     }
@@ -1411,8 +1474,16 @@ impl HostSessionCoordinator {
                                         )
                                     });
 
-                                if let Ok(handle) = stream_res {
-                                    sess.gnome_streams.insert(win.window_id, Arc::new(handle));
+                                match stream_res {
+                                    Ok(handle) => {
+                                        sess.gnome_streams.insert(win.window_id, Arc::new(handle));
+                                    }
+                                    Err(err) => {
+                                        tracing::warn!(
+                                            "Failed to start GNOME window stream for {}: {err}",
+                                            win.window_id
+                                        );
+                                    }
                                 }
                             }
                             drop(sess);

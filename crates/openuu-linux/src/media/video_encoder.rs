@@ -3,9 +3,10 @@
 //! adaptation, dirty-frame skipping for X11 BGRx buffers, and direct `pipewiresrc` support
 //! for Wayland Portal & GNOME Mutter streams.
 
+use std::collections::HashSet;
 use std::os::unix::io::RawFd;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gstreamer as gst;
@@ -263,102 +264,216 @@ pub fn compute_stream_params(
     }
 }
 
-fn has_hevc_encoder() -> bool {
-    let _ = gst::init();
-    ["vah265lpenc", "vah265enc", "nvh265enc", "x265enc"]
-        .iter()
-        .any(|&name| gst::ElementFactory::find(name).is_some())
+static FAILED_ENCODERS: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+
+fn failed_encoders() -> &'static Mutex<HashSet<&'static str>> {
+    FAILED_ENCODERS.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-fn build_encoder_stage(codec: u8, bitrate_kbps: u32, _fps: u32) -> Result<(u8, String), String> {
+fn is_encoder_failed(name: &str) -> bool {
+    failed_encoders()
+        .lock()
+        .map(|s| s.contains(name))
+        .unwrap_or(false)
+}
+
+pub(crate) fn mark_encoder_failed(name: &'static str) {
+    if let Ok(mut s) = failed_encoders().lock() {
+        s.insert(name);
+    }
+}
+
+fn reset_failed_encoders() {
+    if let Ok(mut s) = failed_encoders().lock() {
+        s.clear();
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct EncoderCandidate {
+    pub name: &'static str,
+    pub codec: u8,
+    /// Pixel format expected by the encoder sink pad (`NV12` for VA-API/NVENC, `I420` for x264/OpenH264).
+    pub input_format: &'static str,
+    pub stage: String,
+}
+
+fn has_hevc_encoder() -> bool {
+    let _ = gst::init();
+    if gst::ElementFactory::find("h265parse").is_none() {
+        return false;
+    }
+    ["vah265lpenc", "vah265enc", "nvh265enc"]
+        .iter()
+        .any(|&name| !is_encoder_failed(name) && gst::ElementFactory::find(name).is_some())
+}
+
+pub(crate) fn build_encoder_candidates(
+    codec: u8,
+    bitrate_kbps: u32,
+    _fps: u32,
+) -> Result<Vec<EncoderCandidate>, String> {
     let _ = gst::init();
     // Use ultra-long GOPs within each GStreamer plugin's valid ParamSpec range so encoders never
     // blow bitrate every 2 seconds on periodic IDRs; keyframes are triggered on demand via UpstreamForceKeyUnit.
     const VA_MAX_GOP: u32 = 1024; // GstVa key-int-max ParamSpec ceiling
     const SW_MAX_GOP: u32 = 36_000;
     let bps = bitrate_kbps * 1000;
+    let has_h265parse = gst::ElementFactory::find("h265parse").is_some();
+    let has_h264parse = gst::ElementFactory::find("h264parse").is_some();
 
-    if codec == VIDEO_CODEC_HEVC {
+    let mut all = Vec::new();
+
+    if codec == VIDEO_CODEC_HEVC && has_h265parse {
         if gst::ElementFactory::find("vah265lpenc").is_some() {
-            return Ok((
-                VIDEO_CODEC_HEVC,
-                format!(
+            all.push(EncoderCandidate {
+                name: "vah265lpenc",
+                codec: VIDEO_CODEC_HEVC,
+                input_format: "NV12",
+                stage: format!(
                     "vah265lpenc name=codec bitrate={bitrate_kbps} key-int-max={VA_MAX_GOP} target-usage=7 ! \
                      h265parse config-interval=-1 ! video/x-h265,stream-format=byte-stream,alignment=au"
                 ),
-            ));
+            });
         }
         if gst::ElementFactory::find("vah265enc").is_some() {
-            return Ok((
-                VIDEO_CODEC_HEVC,
-                format!(
+            all.push(EncoderCandidate {
+                name: "vah265enc",
+                codec: VIDEO_CODEC_HEVC,
+                input_format: "NV12",
+                stage: format!(
                     "vah265enc name=codec bitrate={bitrate_kbps} key-int-max={VA_MAX_GOP} target-usage=7 ! \
                      h265parse config-interval=-1 ! video/x-h265,stream-format=byte-stream,alignment=au"
                 ),
-            ));
+            });
         }
         if gst::ElementFactory::find("nvh265enc").is_some() {
-            return Ok((
-                VIDEO_CODEC_HEVC,
-                format!(
+            all.push(EncoderCandidate {
+                name: "nvh265enc",
+                codec: VIDEO_CODEC_HEVC,
+                input_format: "NV12",
+                stage: format!(
                     "nvh265enc name=codec bitrate={bitrate_kbps} gop-size=-1 preset=low-latency-hq zerolatency=true ! \
                      h265parse config-interval=-1 ! video/x-h265,stream-format=byte-stream,alignment=au"
                 ),
-            ));
+            });
         }
     }
 
-    // H.264 hardware -> software cascade (always fed video/x-raw,format=I420 4:2:0 upstream)
-    if gst::ElementFactory::find("vah264lpenc").is_some() {
-        return Ok((
-            VIDEO_CODEC_H264,
-            format!(
+    // H.264 hardware -> software cascade
+    if has_h264parse && gst::ElementFactory::find("vah264lpenc").is_some() {
+        all.push(EncoderCandidate {
+            name: "vah264lpenc",
+            codec: VIDEO_CODEC_H264,
+            input_format: "NV12",
+            stage: format!(
                 "vah264lpenc name=codec bitrate={bitrate_kbps} key-int-max={VA_MAX_GOP} target-usage=7 ! \
                  h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au"
             ),
-        ));
+        });
     }
-    if gst::ElementFactory::find("vah264enc").is_some() {
-        return Ok((
-            VIDEO_CODEC_H264,
-            format!(
+    if has_h264parse && gst::ElementFactory::find("vah264enc").is_some() {
+        all.push(EncoderCandidate {
+            name: "vah264enc",
+            codec: VIDEO_CODEC_H264,
+            input_format: "NV12",
+            stage: format!(
                 "vah264enc name=codec bitrate={bitrate_kbps} key-int-max={VA_MAX_GOP} target-usage=7 ! \
                  h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au"
             ),
-        ));
+        });
     }
-    if gst::ElementFactory::find("nvh264enc").is_some() {
-        return Ok((
-            VIDEO_CODEC_H264,
-            format!(
+    if has_h264parse && gst::ElementFactory::find("nvh264enc").is_some() {
+        all.push(EncoderCandidate {
+            name: "nvh264enc",
+            codec: VIDEO_CODEC_H264,
+            input_format: "NV12",
+            stage: format!(
                 "nvh264enc name=codec bitrate={bitrate_kbps} gop-size=-1 preset=low-latency-hq zerolatency=true ! \
                  h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au"
             ),
-        ));
+        });
     }
     if gst::ElementFactory::find("x264enc").is_some() {
-        return Ok((
-            VIDEO_CODEC_H264,
+        let stage = if has_h264parse {
             format!(
                 "x264enc name=codec bitrate={bitrate_kbps} key-int-max={SW_MAX_GOP} \
                  tune=zerolatency sliced-threads=false speed-preset=ultrafast bframes=0 threads=2 aud=true ! \
                  video/x-h264,profile=constrained-baseline ! \
                  h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au"
-            ),
-        ));
-    }
-    if gst::ElementFactory::find("openh264enc").is_some() {
-        return Ok((
-            VIDEO_CODEC_H264,
+            )
+        } else {
             format!(
+                "x264enc name=codec bitrate={bitrate_kbps} key-int-max={SW_MAX_GOP} \
+                 tune=zerolatency sliced-threads=false speed-preset=ultrafast bframes=0 threads=2 aud=true byte-stream=true ! \
+                 video/x-h264,stream-format=byte-stream,profile=constrained-baseline"
+            )
+        };
+        all.push(EncoderCandidate {
+            name: "x264enc",
+            codec: VIDEO_CODEC_H264,
+            input_format: "I420",
+            stage,
+        });
+    }
+    if has_h264parse && gst::ElementFactory::find("openh264enc").is_some() {
+        all.push(EncoderCandidate {
+            name: "openh264enc",
+            codec: VIDEO_CODEC_H264,
+            input_format: "I420",
+            stage: format!(
                 "openh264enc name=codec bitrate={bps} gop-size=300 complexity=low rate-control=bitrate ! \
                  video/x-h264,profile=constrained-baseline ! \
                  h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au"
             ),
-        ));
+        });
+    }
+    if has_h264parse && gst::ElementFactory::find("avenc_h264").is_some() {
+        all.push(EncoderCandidate {
+            name: "avenc_h264",
+            codec: VIDEO_CODEC_H264,
+            input_format: "I420",
+            stage: format!(
+                "avenc_h264 name=codec bitrate={bps} ! \
+                 h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au"
+            ),
+        });
     }
 
-    Err("No H.264/HEVC GStreamer encoder plugin found (install gstreamer1.0-plugins-bad / ugly)".to_string())
+    if all.is_empty() {
+        return Err(
+            "No H.264/HEVC GStreamer encoder plugin found (install gstreamer1.0-plugins-bad / ugly)"
+                .to_string(),
+        );
+    }
+
+    let filtered: Vec<EncoderCandidate> = all
+        .iter()
+        .filter(|c| !is_encoder_failed(c.name))
+        .cloned()
+        .collect();
+    if filtered.is_empty() {
+        // Every installed candidate previously failed; allow a fresh pass on the next retry window.
+        reset_failed_encoders();
+        Ok(all)
+    } else {
+        Ok(filtered)
+    }
+}
+
+pub(crate) fn pop_pipeline_bus_error(pipeline: &gst::Pipeline) -> Option<String> {
+    let bus = pipeline.bus()?;
+    while let Some(msg) = bus.pop_filtered(&[gst::MessageType::Error]) {
+        if let gst::MessageView::Error(err) = msg.view() {
+            let src = err
+                .src()
+                .map(|s| s.path_string().to_string())
+                .unwrap_or_else(|| "pipeline".to_string());
+            let debug = err.debug().map(|d| format!(" ({d})")).unwrap_or_default();
+            return Some(format!("{src}: {}{debug}", err.error()));
+        }
+    }
+    None
 }
 
 /// Checks Annex-B byte-stream NALU headers to detect IDR/CRA keyframes reliably across
@@ -441,6 +556,7 @@ pub struct BgraVideoEncoder {
     appsrc: gst_app::AppSrc,
     params: StreamEncodeParams,
     actual_codec: u8,
+    encoder_name: &'static str,
     start_instant: Instant,
     last_hash: u64,
     frames_pushed: u64,
@@ -460,8 +576,7 @@ impl BgraVideoEncoder {
         on_encoded: EncodedFrameCallback,
     ) -> Result<Self, String> {
         let _ = gst::init();
-        let (actual_codec, enc_stage) =
-            build_encoder_stage(params.codec, params.bitrate_kbps, params.fps)?;
+        let candidates = build_encoder_candidates(params.codec, params.bitrate_kbps, params.fps)?;
 
         let scale_stage = if src_w != params.enc_w || src_h != params.enc_h {
             format!(
@@ -472,73 +587,133 @@ impl BgraVideoEncoder {
             String::new()
         };
 
-        let desc = format!(
-            "appsrc name=src is-live=true format=time do-timestamp=true \
-             caps=\"video/x-raw,format=BGRx,width={src_w},height={src_h},framerate={}/1\" ! \
-             {scale_stage}videoconvert ! video/x-raw,format=I420 ! \
-             {enc_stage} ! appsink name=sink sync=false max-buffers=4 drop=true emit-signals=true",
-            params.fps
-        );
+        let mut last_err = String::from("no encoder candidate succeeded");
+        for cand in candidates {
+            let desc = format!(
+                "appsrc name=src is-live=true format=time do-timestamp=true \
+                 caps=\"video/x-raw,format=BGRx,width={src_w},height={src_h},framerate={}/1\" ! \
+                 {scale_stage}videoconvert ! video/x-raw,format={} ! \
+                 {} ! appsink name=sink sync=false max-buffers=4 drop=true emit-signals=true",
+                params.fps, cand.input_format, cand.stage
+            );
 
-        let elem = gst::parse::launch(&desc).map_err(|e| format!("encoder launch failed: {e}"))?;
-        let pipeline = elem
-            .dynamic_cast::<gst::Pipeline>()
-            .map_err(|_| "encoder pipeline cast failed".to_string())?;
-        let appsrc = pipeline
-            .by_name("src")
-            .and_then(|e| e.dynamic_cast::<gst_app::AppSrc>().ok())
-            .ok_or_else(|| "missing encoder appsrc".to_string())?;
-        let appsink = pipeline
-            .by_name("sink")
-            .and_then(|e| e.dynamic_cast::<gst_app::AppSink>().ok())
-            .ok_or_else(|| "missing encoder appsink".to_string())?;
+            let elem = match gst::parse::launch(&desc) {
+                Ok(e) => e,
+                Err(e) => {
+                    last_err = format!("{} launch failed: {e}", cand.name);
+                    tracing::warn!("Linux video encoder '{}' failed ({last_err}); trying fallback", cand.name);
+                    mark_encoder_failed(cand.name);
+                    continue;
+                }
+            };
+            let pipeline = match elem.dynamic_cast::<gst::Pipeline>() {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = e.set_state(gst::State::Null);
+                    last_err = format!("{} pipeline cast failed", cand.name);
+                    mark_encoder_failed(cand.name);
+                    continue;
+                }
+            };
+            let Some(appsrc) = pipeline
+                .by_name("src")
+                .and_then(|e| e.dynamic_cast::<gst_app::AppSrc>().ok())
+            else {
+                let _ = pipeline.set_state(gst::State::Null);
+                last_err = format!("{} missing encoder appsrc", cand.name);
+                mark_encoder_failed(cand.name);
+                continue;
+            };
+            let Some(appsink) = pipeline
+                .by_name("sink")
+                .and_then(|e| e.dynamic_cast::<gst_app::AppSink>().ok())
+            else {
+                let _ = pipeline.set_state(gst::State::Null);
+                last_err = format!("{} missing encoder appsink", cand.name);
+                mark_encoder_failed(cand.name);
+                continue;
+            };
 
-        let rep_w = params.reported_w;
-        let rep_h = params.reported_h;
-        let last_encoded_bytes = Arc::new(AtomicUsize::new(usize::MAX));
-        let encoded_bytes_cb = last_encoded_bytes.clone();
+            let actual_codec = cand.codec;
+            let rep_w = params.reported_w;
+            let rep_h = params.reported_h;
+            let last_encoded_bytes = Arc::new(AtomicUsize::new(usize::MAX));
+            let encoded_bytes_cb = last_encoded_bytes.clone();
+            let on_encoded_cb = on_encoded.clone();
 
-        appsink.set_callbacks(
-            gst_app::AppSinkCallbacks::builder()
-                .new_sample(move |sink| {
-                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-                    let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
-                    let is_delta = buffer.flags().contains(gst::BufferFlags::DELTA_UNIT);
-                    let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
-                    let data = map.as_slice();
-                    if !data.is_empty() {
-                        let kf = !is_delta || is_annexb_keyframe(actual_codec, data);
-                        encoded_bytes_cb.store(
-                            if kf { usize::MAX } else { data.len() },
-                            Ordering::Relaxed,
-                        );
-                        let flags = if kf { VIDEO_FLAG_KEYFRAME } else { 0 };
-                        on_encoded(actual_codec, flags, window_id, now_us(), rep_w, rep_h, data);
-                    }
-                    Ok(gst::FlowSuccess::Ok)
-                })
-                .build(),
-        );
+            appsink.set_callbacks(
+                gst_app::AppSinkCallbacks::builder()
+                    .new_sample(move |sink| {
+                        let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                        let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
+                        let is_delta = buffer.flags().contains(gst::BufferFlags::DELTA_UNIT);
+                        let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
+                        let data = map.as_slice();
+                        if !data.is_empty() {
+                            let kf = !is_delta || is_annexb_keyframe(actual_codec, data);
+                            encoded_bytes_cb.store(
+                                if kf { usize::MAX } else { data.len() },
+                                Ordering::Relaxed,
+                            );
+                            let flags = if kf { VIDEO_FLAG_KEYFRAME } else { 0 };
+                            on_encoded_cb(actual_codec, flags, window_id, now_us(), rep_w, rep_h, data);
+                        }
+                        Ok(gst::FlowSuccess::Ok)
+                    })
+                    .build(),
+            );
 
-        pipeline
-            .set_state(gst::State::Playing)
-            .map_err(|e| format!("failed to start encoder pipeline: {e}"))?;
+            if let Err(e) = pipeline.set_state(gst::State::Playing) {
+                let bus_err = pop_pipeline_bus_error(&pipeline)
+                    .map(|b| format!("; bus: {b}"))
+                    .unwrap_or_default();
+                let _ = pipeline.set_state(gst::State::Null);
+                last_err = format!("{} failed to start: {e}{bus_err}", cand.name);
+                tracing::warn!("Linux video encoder '{}' failed ({last_err}); trying fallback", cand.name);
+                mark_encoder_failed(cand.name);
+                continue;
+            }
 
-        let now = Instant::now();
-        Ok(Self {
-            pipeline,
-            appsrc,
-            params,
-            actual_codec,
-            start_instant: now,
-            last_hash: 0,
-            frames_pushed: 0,
-            last_motion_at: now,
-            last_push_at: now,
-            refine_remaining: MAX_IDLE_REFINE_PASSES,
-            burst_remaining: INITIAL_WARMUP_BURST_FRAMES,
-            last_encoded_bytes,
-        })
+            if let Some(bus_err) = pop_pipeline_bus_error(&pipeline) {
+                let _ = pipeline.set_state(gst::State::Null);
+                last_err = format!("{} bus error: {bus_err}", cand.name);
+                tracing::warn!("Linux video encoder '{}' failed ({last_err}); trying fallback", cand.name);
+                mark_encoder_failed(cand.name);
+                continue;
+            }
+
+            tracing::info!(
+                "Linux X11 video encoder started: {} (format={}, codec={}, {}x{} -> {}x{} @ {}fps, {}kbps)",
+                cand.name,
+                cand.input_format,
+                actual_codec,
+                src_w,
+                src_h,
+                params.enc_w,
+                params.enc_h,
+                params.fps,
+                params.bitrate_kbps
+            );
+
+            let now = Instant::now();
+            return Ok(Self {
+                pipeline,
+                appsrc,
+                params,
+                actual_codec,
+                encoder_name: cand.name,
+                start_instant: now,
+                last_hash: 0,
+                frames_pushed: 0,
+                last_motion_at: now,
+                last_push_at: now,
+                refine_remaining: MAX_IDLE_REFINE_PASSES,
+                burst_remaining: INITIAL_WARMUP_BURST_FRAMES,
+                last_encoded_bytes,
+            });
+        }
+
+        Err(last_err)
     }
 
     pub fn params(&self) -> StreamEncodeParams {
@@ -619,9 +794,20 @@ impl BgraVideoEncoder {
             map.as_mut_slice().copy_from_slice(bgrx);
         }
 
-        self.appsrc
-            .push_buffer(buf)
-            .map_err(|e| format!("appsrc push failed: {e}"))?;
+        if let Err(e) = self.appsrc.push_buffer(buf) {
+            let bus_detail = pop_pipeline_bus_error(&self.pipeline)
+                .map(|b| format!(" ({b})"))
+                .unwrap_or_default();
+            if self.frames_pushed < 5
+                || matches!(e, gst::FlowError::NotNegotiated | gst::FlowError::Error)
+            {
+                mark_encoder_failed(self.encoder_name);
+            }
+            return Err(format!(
+                "appsrc push failed on {}: {e}{bus_detail}",
+                self.encoder_name
+            ));
+        }
         self.last_push_at = now;
         self.frames_pushed += 1;
         Ok(true)
@@ -657,6 +843,7 @@ fn set_live_bitrate(pipeline: &gst::Pipeline, kbps: u32) -> bool {
 pub(crate) fn apply_pipewire_params(
     pipeline: &gst::Pipeline,
     previous: &Mutex<StreamEncodeParams>,
+    input_format: &str,
     params: StreamEncodeParams,
 ) {
     let mut old = previous.lock().expect("PipeWire encoder parameters");
@@ -674,7 +861,7 @@ pub(crate) fn apply_pipewire_params(
     if (old.enc_w, old.enc_h) != (params.enc_w, params.enc_h) {
         if let Some(filter) = pipeline.by_name("scaled") {
             let caps = gst::Caps::builder("video/x-raw")
-                .field("format", "I420")
+                .field("format", input_format)
                 .field("width", params.enc_w as i32)
                 .field("height", params.enc_h as i32)
                 .build();
@@ -688,6 +875,7 @@ pub(crate) fn apply_pipewire_params(
 /// GNOME Mutter `RecordWindow` streams.
 pub struct PipeWireVideoEncoder {
     pipeline: gst::Pipeline,
+    input_format: &'static str,
     params: Mutex<StreamEncodeParams>,
     stopped: Arc<AtomicBool>,
 }
@@ -701,72 +889,123 @@ impl PipeWireVideoEncoder {
         on_encoded: EncodedFrameCallback,
     ) -> Result<Self, String> {
         let _ = gst::init();
-        let (actual_codec, enc_stage) =
-            build_encoder_stage(params.codec, params.bitrate_kbps, params.fps)?;
+        let candidates = build_encoder_candidates(params.codec, params.bitrate_kbps, params.fps)?;
 
         let fd_prop = match pipewire_fd {
             Some(fd) if fd >= 0 => format!("fd={fd} "),
             _ => String::new(),
         };
 
-        let desc = format!(
-            "pipewiresrc name=pwsrc {fd_prop}path={pipewire_node_id} do-timestamp=true keepalive-time=1000 ! \
-             videorate name=pace drop-only=true max-rate={} ! \
-             videoscale ! videoconvert ! \
-             capsfilter name=scaled caps=\"video/x-raw,format=I420,width={},height={}\" ! \
-             {enc_stage} ! appsink name=sink sync=false max-buffers=4 drop=true emit-signals=true",
-            params.fps, params.enc_w, params.enc_h
-        );
+        let mut last_err = String::from("no PipeWire encoder candidate succeeded");
+        for cand in candidates {
+            let desc = format!(
+                "pipewiresrc name=pwsrc {fd_prop}path={pipewire_node_id} do-timestamp=true keepalive-time=1000 ! \
+                 videorate name=pace drop-only=true max-rate={} ! \
+                 videoscale ! videoconvert ! \
+                 capsfilter name=scaled caps=\"video/x-raw,format={},width={},height={}\" ! \
+                 {} ! appsink name=sink sync=false max-buffers=4 drop=true emit-signals=true",
+                params.fps, cand.input_format, params.enc_w, params.enc_h, cand.stage
+            );
 
-        let elem =
-            gst::parse::launch(&desc).map_err(|e| format!("pipewiresrc launch failed: {e}"))?;
-        let pipeline = elem
-            .dynamic_cast::<gst::Pipeline>()
-            .map_err(|_| "pipewire pipeline cast failed".to_string())?;
-        let appsink = pipeline
-            .by_name("sink")
-            .and_then(|e| e.dynamic_cast::<gst_app::AppSink>().ok())
-            .ok_or_else(|| "missing appsink".to_string())?;
+            let elem = match gst::parse::launch(&desc) {
+                Ok(e) => e,
+                Err(e) => {
+                    last_err = format!("{} pipewiresrc launch failed: {e}", cand.name);
+                    tracing::warn!("PipeWire video encoder '{}' failed ({last_err}); trying fallback", cand.name);
+                    mark_encoder_failed(cand.name);
+                    continue;
+                }
+            };
+            let pipeline = match elem.dynamic_cast::<gst::Pipeline>() {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = e.set_state(gst::State::Null);
+                    last_err = format!("{} pipewire pipeline cast failed", cand.name);
+                    mark_encoder_failed(cand.name);
+                    continue;
+                }
+            };
+            let Some(appsink) = pipeline
+                .by_name("sink")
+                .and_then(|e| e.dynamic_cast::<gst_app::AppSink>().ok())
+            else {
+                let _ = pipeline.set_state(gst::State::Null);
+                last_err = format!("{} missing appsink", cand.name);
+                mark_encoder_failed(cand.name);
+                continue;
+            };
 
-        let stopped = Arc::new(AtomicBool::new(false));
-        let stop_cb = stopped.clone();
-        let rep_w = params.reported_w;
-        let rep_h = params.reported_h;
+            let stopped = Arc::new(AtomicBool::new(false));
+            let stop_cb = stopped.clone();
+            let actual_codec = cand.codec;
+            let rep_w = params.reported_w;
+            let rep_h = params.reported_h;
+            let on_encoded_cb = on_encoded.clone();
 
-        appsink.set_callbacks(
-            gst_app::AppSinkCallbacks::builder()
-                .new_sample(move |sink| {
-                    if stop_cb.load(Ordering::Relaxed) {
-                        return Err(gst::FlowError::Eos);
-                    }
-                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-                    let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
-                    let is_delta = buffer.flags().contains(gst::BufferFlags::DELTA_UNIT);
-                    let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
-                    let data = map.as_slice();
-                    if !data.is_empty() {
-                        let kf = !is_delta || is_annexb_keyframe(actual_codec, data);
-                        let flags = if kf { VIDEO_FLAG_KEYFRAME } else { 0 };
-                        on_encoded(actual_codec, flags, window_id, now_us(), rep_w, rep_h, data);
-                    }
-                    Ok(gst::FlowSuccess::Ok)
-                })
-                .build(),
-        );
+            appsink.set_callbacks(
+                gst_app::AppSinkCallbacks::builder()
+                    .new_sample(move |sink| {
+                        if stop_cb.load(Ordering::Relaxed) {
+                            return Err(gst::FlowError::Eos);
+                        }
+                        let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                        let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
+                        let is_delta = buffer.flags().contains(gst::BufferFlags::DELTA_UNIT);
+                        let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
+                        let data = map.as_slice();
+                        if !data.is_empty() {
+                            let kf = !is_delta || is_annexb_keyframe(actual_codec, data);
+                            let flags = if kf { VIDEO_FLAG_KEYFRAME } else { 0 };
+                            on_encoded_cb(actual_codec, flags, window_id, now_us(), rep_w, rep_h, data);
+                        }
+                        Ok(gst::FlowSuccess::Ok)
+                    })
+                    .build(),
+            );
 
-        pipeline
-            .set_state(gst::State::Playing)
-            .map_err(|e| format!("failed to start PipeWire encoder pipeline: {e}"))?;
+            if let Err(e) = pipeline.set_state(gst::State::Playing) {
+                let bus_err = pop_pipeline_bus_error(&pipeline)
+                    .map(|b| format!("; bus: {b}"))
+                    .unwrap_or_default();
+                let _ = pipeline.set_state(gst::State::Null);
+                last_err = format!("{} failed to start PipeWire encoder pipeline: {e}{bus_err}", cand.name);
+                tracing::warn!("PipeWire video encoder '{}' failed ({last_err}); trying fallback", cand.name);
+                mark_encoder_failed(cand.name);
+                continue;
+            }
 
-        Ok(Self {
-            pipeline,
-            stopped,
-            params: Mutex::new(params),
-        })
+            if let Some(bus_err) = pop_pipeline_bus_error(&pipeline) {
+                let _ = pipeline.set_state(gst::State::Null);
+                last_err = format!("{} PipeWire bus error: {bus_err}", cand.name);
+                tracing::warn!("PipeWire video encoder '{}' failed ({last_err}); trying fallback", cand.name);
+                mark_encoder_failed(cand.name);
+                continue;
+            }
+
+            tracing::info!(
+                "Linux PipeWire video encoder started: {} (format={}, codec={}, {}x{} @ {}fps, {}kbps)",
+                cand.name,
+                cand.input_format,
+                actual_codec,
+                params.enc_w,
+                params.enc_h,
+                params.fps,
+                params.bitrate_kbps
+            );
+
+            return Ok(Self {
+                pipeline,
+                input_format: cand.input_format,
+                stopped,
+                params: Mutex::new(params),
+            });
+        }
+
+        Err(last_err)
     }
 
     pub fn apply_params(&self, next: StreamEncodeParams) {
-        apply_pipewire_params(&self.pipeline, &self.params, next);
+        apply_pipewire_params(&self.pipeline, &self.params, self.input_format, next);
     }
 
     pub fn request_keyframe(&self) {
@@ -871,6 +1110,40 @@ mod tests {
     }
 
     #[test]
+    fn encoder_candidates_use_compatible_pixel_formats_and_skip_failed() {
+        reset_failed_encoders();
+        let candidates = match build_encoder_candidates(VIDEO_CODEC_H264, 2000, 30) {
+            Ok(c) => c,
+            Err(_) => return, // Skip gracefully on hosts with no GStreamer H.264 plugins
+        };
+        assert!(!candidates.is_empty());
+        for c in &candidates {
+            if c.name.starts_with("va") || c.name.starts_with("nv") {
+                assert_eq!(c.input_format, "NV12", "HW encoder {} must receive NV12", c.name);
+            } else {
+                assert_eq!(c.input_format, "I420", "SW encoder {} must receive I420", c.name);
+            }
+        }
+
+        if candidates.len() >= 2 {
+            let first = candidates[0].name;
+            let second = candidates[1].name;
+            mark_encoder_failed(first);
+            let after_fail = build_encoder_candidates(VIDEO_CODEC_H264, 2000, 30).unwrap();
+            assert_eq!(after_fail[0].name, second);
+            assert!(!after_fail.iter().any(|c| c.name == first));
+
+            for c in &candidates {
+                mark_encoder_failed(c.name);
+            }
+            // Exhausting every candidate resets the blocklist for the next retry window.
+            let reset = build_encoder_candidates(VIDEO_CODEC_H264, 2000, 30).unwrap();
+            assert_eq!(reset[0].name, first);
+        }
+        reset_failed_encoders();
+    }
+
+    #[test]
     #[ignore = "requires GStreamer videotestsrc and H.264 plugins"]
     fn live_pipeline_adapts_without_reopening_the_source() {
         gst::init().unwrap();
@@ -883,14 +1156,16 @@ mod tests {
             bitrate_kbps: 1200,
             codec: VIDEO_CODEC_H264,
         };
-        let (_, stage) =
-            build_encoder_stage(initial.codec, initial.bitrate_kbps, initial.fps).unwrap();
+        let candidates =
+            build_encoder_candidates(initial.codec, initial.bitrate_kbps, initial.fps).unwrap();
+        let cand = &candidates[0];
         // A live video source exercises the same negotiation as PipeWire without a desktop.
         let desc = format!(
             "videotestsrc is-live=true ! video/x-raw,width=640,height=360,framerate=30/1 ! \
              videorate name=pace drop-only=true max-rate=30 ! videoscale ! videoconvert ! \
-             capsfilter name=scaled caps=\"video/x-raw,format=I420,width=640,height=360\" ! \
-             {stage} ! appsink name=sink sync=false max-buffers=2 drop=true"
+             capsfilter name=scaled caps=\"video/x-raw,format={},width=640,height=360\" ! \
+             {} ! appsink name=sink sync=false max-buffers=2 drop=true",
+            cand.input_format, cand.stage
         );
         let pipe = gst::parse::launch(&desc)
             .unwrap()
@@ -933,7 +1208,7 @@ mod tests {
         );
         assert_eq!((locked.enc_w, locked.enc_h, locked.fps), (640, 360, 5));
         for next in [low, locked, initial] {
-            apply_pipewire_params(&pipe, &params, next);
+            apply_pipewire_params(&pipe, &params, cand.input_format, next);
             assert!((0..12).any(|_| sample_width() == next.enc_w as i32));
             let enc = pipe.by_name("codec").unwrap();
             let scale = if enc.factory().unwrap().name() == "openh264enc" {
