@@ -4,6 +4,40 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.13.0-exp.3] - 2026-12-21 (Beta Pre-release)
+
+### English
+
+**Opt-in LAN Unlimited Quality mode (`quality_mode = 99`), proxy window resize stability for headless/monitor-off Windows hosts, live connection path in the video debug HUD, and Windows UI button wrapping fixes.**
+
+#### 1. Opt-in LAN Unlimited Quality Mode (`quality_mode = 99`, Desktop)
+- **Manual opt-in in Settings (macOS, Windows, Linux).** Added a **Show LAN Unlimited option in Quality menu** toggle (disabled by default) in Settings. Only when manually enabled — and only on **LAN** connections — does the **Unlimited** option appear in the proxy window quality menu. Switching to WAN/Relay automatically falls back to Original (`1`).
+- **Native 1:1 uncapped LAN streaming.** When active on LAN, the Host completely ignores dynamic resolution, `3200px`/`2560px` long-edge caps, and congestion downscaling: captures and encodes native 1:1 physical pixels (auto-switching to HEVC above `4096px`), uncapped display refresh rate (event-driven, up to `240 Hz`), and high bitrate (`24–200 Mbps`).
+
+#### 2. Proxy Window Resize Stability & Headless Windows Host Fixes
+- **Anti-oscillation resize policy (macOS).** Extracted `ProxyWindowResizePolicy` to prevent aspect-ratio bounce/oscillation when dragging or double-clicking proxy windows, especially against Full Desktop streams or headless/monitor-off Windows hosts.
+- **Headless / monitor-off Windows resize clamping.** Hardened Windows `InputInjector.ResizeWindow` to clamp DWM shadow margins and keep resized windows inside the containing monitor work area so Windows/DWM no longer fights remote resize requests.
+
+#### 3. Video Debug HUD Live Connection Path & Windows Layout Fixes
+- **Live link route in Debug HUD (macOS & Windows).** Added a connection route & RTT line (`Link: LAN / P2P / Relay`) directly inside the proxy window video debug HUD across all supported locales.
+- **Windows action button wrapping (#79).** Wrapped action buttons in Windows `MainWindow` to prevent button clipping across narrow and medium window widths.
+
+### 简体中文
+
+**桌面端手动开启的「局域网无限制画质（`quality_mode = 99`）」、Windows 熄屏/无头宿主窗口缩放防抖修复、视频调试浮窗实时链路显示，以及 Windows 窗口按钮换行修复。**
+
+#### 1. 局域网无限制画质档位（`quality_mode = 99`，桌面端）
+- **设置页手动开启门槛（macOS / Windows / Linux）。** 在设置页新增默认关闭的「在画质菜单中显示『局域网无限制』档位」开关；仅在手动开启且当前为**局域网**连接时，代理窗口画质菜单才会显示「无限制」选项，链路切到公网/中继时自动回退至「原画」。
+- **1:1 原生满刷高强度直传。** 在局域网开启后，被控端完全无视动态分辨率、`3200px`/`2560px` 长边限制与拥塞降级：严格按原生物理像素 1:1 采集编码（长边 `> 4096px` 自动切 HEVC）、解除 60 帧上限跟随显示器刷新率（事件驱动，最高 `240 Hz`）、码率上限放开至 `24–200 Mbps`。
+
+#### 2. 代理窗口缩放防抖与 Windows 熄屏/无头宿主适配
+- **macOS 缩放防抖策略。** 抽离 `ProxyWindowResizePolicy`，修复拖拽或双击缩放代理窗口（尤其是连接整屏或 Windows 熄屏/无头宿主）时的宽高比来回抖动问题。
+- **Windows 被控端缩放边界保护。** 强化 `InputInjector.ResizeWindow`，限制 DWM 阴影边距并将缩放目标收拢在当前显示器工作区内，避免无头/熄屏环境下系统强行裁切导致窗口来回弹跳。
+
+#### 3. 视频调试浮窗链路展示与 Windows 界面修复
+- **调试浮窗新增实时连接链路（macOS / Windows）。** 在代理窗口左下角视频调试浮窗中新增第 4 行实时连接路径与延迟展示（全语种适配）。
+- **Windows 操作按钮自动换行（#79）。** 修复窄窗/中等窗口宽度下操作按钮被裁切的问题。
+
 ## [v0.13.0-exp.2] - 2026-12-21 (Beta Pre-release)
 
 ### English

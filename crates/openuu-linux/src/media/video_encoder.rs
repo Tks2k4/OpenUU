@@ -14,7 +14,8 @@ use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 
 use crate::models::{
-    ClientStreamQualityConfig, StreamNetworkTier, LOCKED_ORIGINAL, VIDEO_CODEC_H264, VIDEO_CODEC_HEVC,
+    ClientStreamQualityConfig, StreamNetworkTier, LAN_UNLIMITED, LOCKED_ORIGINAL, VIDEO_CODEC_H264,
+    VIDEO_CODEC_HEVC,
     VIDEO_FLAG_KEYFRAME,
 };
 
@@ -68,13 +69,14 @@ pub fn compute_stream_params(
     let mut enc_h = native_h;
 
     let locked = q.mode == LOCKED_ORIGINAL;
+    let lan_unlimited = tier == StreamNetworkTier::Lan && q.mode == LAN_UNLIMITED;
     if is_popover {
         if enc_w < 128 || enc_h < 128 {
             let scale = (128.0f32 / enc_w as f32).max(128.0f32 / enc_h as f32);
             enc_w = (((enc_w as f32 * scale).ceil() as u32).max(128)) & !1;
             enc_h = (((enc_h as f32 * scale).ceil() as u32).max(128)) & !1;
         }
-    } else if !locked {
+    } else if !locked && !lan_unlimited {
         let mut target_max_px: f32 = if dyn_res {
             match tier {
                 StreamNetworkTier::Lan => 3200.0,
@@ -105,7 +107,7 @@ pub fn compute_stream_params(
         };
 
         target_max_px = match q.mode {
-            1 => target_max_px.max(if tier == StreamNetworkTier::Lan { 3200.0 } else { 2560.0 }),
+            1 | LAN_UNLIMITED => target_max_px.max(if tier == StreamNetworkTier::Lan { 3200.0 } else { 2560.0 }),
             2 => target_max_px.min(1920.0),
             3 => target_max_px.min(1280.0),
             4 => target_max_px.min(960.0),
@@ -148,6 +150,31 @@ pub fn compute_stream_params(
         }
     }
 
+    if lan_unlimited {
+        let fps = base_fps.max(120);
+        let pixels = (enc_w as u64) * (enc_h as u64);
+        let fps_scale = (fps.max(60) as f64) / 60.0;
+        let kbps = (((pixels as f64 * 14.0 * fps_scale) / 1000.0) as u32).clamp(24_000, 200_000);
+        let want_hevc = !q.hevc_unsupported
+            && !is_popover
+            && (q.prefer_hevc || enc_w.max(enc_h) > 4096)
+            && has_hevc_encoder();
+        let codec = if want_hevc {
+            VIDEO_CODEC_HEVC
+        } else {
+            VIDEO_CODEC_H264
+        };
+        return StreamEncodeParams {
+            enc_w,
+            enc_h,
+            reported_w,
+            reported_h,
+            fps,
+            bitrate_kbps: kbps,
+            codec,
+        };
+    }
+
     let mut fps = match tier {
         StreamNetworkTier::Lan => base_fps.clamp(20, 60),
         StreamNetworkTier::WanDirect => {
@@ -167,7 +194,7 @@ pub fn compute_stream_params(
         }
     };
     fps = match q.mode {
-        1 | LOCKED_ORIGINAL => fps.min(60),
+        1 | LOCKED_ORIGINAL | LAN_UNLIMITED => fps.min(60),
         2 => fps.min(45),
         3 => fps.min(30),
         4 => fps.min(24),
@@ -190,7 +217,7 @@ pub fn compute_stream_params(
             / 1000.0) as u32,
     };
     kbps = match q.mode {
-        1 | LOCKED_ORIGINAL => {
+        1 | LOCKED_ORIGINAL | LAN_UNLIMITED => {
             let hi_cap_kbps: u32 = match tier {
                 StreamNetworkTier::Lan => 16_000,
                 StreamNetworkTier::WanDirect => 10_000,

@@ -1447,7 +1447,8 @@
                                         <Button x:Name="QualityLockedBtn" Content="{DynamicResource L_quality_locked}" Margin="0,0,6,6" Padding="11,6" Click="QualityLockedBtn_Click" />
                                         <Button x:Name="QualityBalancedBtn" Content="{DynamicResource L_quality_balanced}" Margin="0,0,6,6" Padding="11,6" Click="QualityBalancedBtn_Click" />
                                         <Button x:Name="QualitySmoothBtn" Content="{DynamicResource L_quality_smooth}" Margin="0,0,6,6" Padding="11,6" Click="QualitySmoothBtn_Click" />
-                                        <Button x:Name="QualityLowBtn" Content="{DynamicResource L_quality_low}" Margin="0,0,0,6" Padding="11,6" Click="QualityLowBtn_Click" />
+                                        <Button x:Name="QualityLowBtn" Content="{DynamicResource L_quality_low}" Margin="0,0,6,6" Padding="11,6" Click="QualityLowBtn_Click" />
+                                        <Button x:Name="QualityUnlimitedBtn" Content="{DynamicResource L_quality_lan_unlimited}" Margin="0,0,0,6" Padding="11,6" Click="QualityUnlimitedBtn_Click" Visibility="Collapsed" />
                                     </WrapPanel>
                                     <TextBlock x:Name="DefaultQualityDetailText" TextWrapping="Wrap" Margin="140,4,0,0" FontSize="11.5" Foreground="{StaticResource TextSecondary}" />
                                 </StackPanel>
@@ -1466,6 +1467,19 @@
                                           FontSize="12.5"
                                           Checked="QualityCheck_Changed"
                                           Unchecked="QualityCheck_Changed" />
+
+                                <CheckBox x:Name="LanUnlimitedQualityCheck"
+                                          Style="{StaticResource ModernToggleSwitchStyle}"
+                                          Content="{DynamicResource L_sec_lan_unlimited_quality}"
+                                          Margin="0,0,0,4"
+                                          FontSize="12.5"
+                                          Checked="QualityCheck_Changed"
+                                          Unchecked="QualityCheck_Changed" />
+                                <TextBlock Text="{DynamicResource L_sec_lan_unlimited_quality_hint}"
+                                           TextWrapping="Wrap"
+                                           Margin="42,0,0,11"
+                                           FontSize="11.5"
+                                           Foreground="{StaticResource TextSecondary}" />
 
                                 <CheckBox x:Name="DebugHudCheck"
                                           Style="{StaticResource ModernToggleSwitchStyle}"

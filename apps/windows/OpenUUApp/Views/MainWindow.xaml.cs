@@ -401,6 +401,8 @@ public partial class MainWindow : Window
             QualityBalancedBtn.Style = (Style)FindResource(_state.DefaultQualityMode == 2 ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
             QualitySmoothBtn.Style = (Style)FindResource(_state.DefaultQualityMode == 3 ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
             QualityLowBtn.Style = (Style)FindResource(_state.DefaultQualityMode == 4 ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+            QualityUnlimitedBtn.Visibility = _state.LanUnlimitedQualityEnabled ? Visibility.Visible : Visibility.Collapsed;
+            QualityUnlimitedBtn.Style = (Style)FindResource(_state.DefaultQualityMode == StreamQualityModes.LanUnlimited ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
             DefaultQualityDetailText.Text = _state.DefaultQualityMode switch
             {
                 1 => L10n.T("quality.high.detail"),
@@ -408,6 +410,7 @@ public partial class MainWindow : Window
                 2 => L10n.T("quality.balanced.detail"),
                 3 => L10n.T("quality.smooth.detail"),
                 4 => L10n.T("quality.low.detail"),
+                StreamQualityModes.LanUnlimited => L10n.T("quality.lan_unlimited.detail"),
                 _ => L10n.T("quality.auto.detail")
             };
 
@@ -416,6 +419,7 @@ public partial class MainWindow : Window
             Fps60Btn.Style = (Style)FindResource(_state.TargetFps == 60 ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
 
             DynResCheck.IsChecked = _state.DynamicResolutionBoost;
+            LanUnlimitedQualityCheck.IsChecked = _state.LanUnlimitedQualityEnabled;
             DebugHudCheck.IsChecked = _state.ShowDebugHud;
             RemoteAudioCheck.IsChecked = _state.RemoteAudioEnabled;
             MuteHostAudioCheck.IsChecked = _state.MuteHostAudioDuringRemote;
@@ -2311,6 +2315,7 @@ public partial class MainWindow : Window
     private void QualityBalancedBtn_Click(object sender, RoutedEventArgs e) => _state.DefaultQualityMode = 2;
     private void QualitySmoothBtn_Click(object sender, RoutedEventArgs e) => _state.DefaultQualityMode = 3;
     private void QualityLowBtn_Click(object sender, RoutedEventArgs e) => _state.DefaultQualityMode = 4;
+    private void QualityUnlimitedBtn_Click(object sender, RoutedEventArgs e) => _state.DefaultQualityMode = StreamQualityModes.LanUnlimited;
 
     private void Fps30Btn_Click(object sender, RoutedEventArgs e) => _state.TargetFps = 30;
     private void Fps45Btn_Click(object sender, RoutedEventArgs e) => _state.TargetFps = 45;
@@ -2320,6 +2325,7 @@ public partial class MainWindow : Window
     {
         if (_syncingUi || !IsInitialized) return;
         _state.DynamicResolutionBoost = DynResCheck.IsChecked == true;
+        _state.LanUnlimitedQualityEnabled = LanUnlimitedQualityCheck.IsChecked == true;
         _state.ShowDebugHud = DebugHudCheck.IsChecked == true;
         _state.RemoteAudioEnabled = RemoteAudioCheck.IsChecked == true;
         _state.MuteHostAudioDuringRemote = MuteHostAudioCheck.IsChecked == true;

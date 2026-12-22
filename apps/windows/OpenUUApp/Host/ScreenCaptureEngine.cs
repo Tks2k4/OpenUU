@@ -326,6 +326,10 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
                 encH = Math.Max(128, ((int)MathF.Ceiling(encH * popScale)) & ~1);
             }
         }
+        else if (IsLanUnlimitedActive(tier, q))
+        {
+            return (encW, encH, (ushort)Math.Min(65534, reportedW), (ushort)Math.Min(65534, reportedH));
+        }
         else if (q.Mode != StreamQualityModes.Locked)
         {
             targetMaxPx = dynRes
@@ -344,7 +348,7 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
 
             targetMaxPx = q.Mode switch
             {
-                1 => MathF.Max(targetMaxPx, tier == StreamNetworkTier.Lan ? 3200f : 2560f),
+                1 or StreamQualityModes.LanUnlimited => MathF.Max(targetMaxPx, tier == StreamNetworkTier.Lan ? 3200f : 2560f),
                 2 => MathF.Min(targetMaxPx, 1920f),
                 3 => MathF.Min(targetMaxPx, 1280f),
                 4 => MathF.Min(targetMaxPx, 960f),
@@ -372,8 +376,65 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
         return (encW, encH, (ushort)Math.Min(65534, reportedW), (ushort)Math.Min(65534, reportedH));
     }
 
+    private static bool IsLanUnlimitedActive(StreamNetworkTier tier, ClientStreamQualityConfig q)
+        => tier == StreamNetworkTier.Lan && q.Mode == StreamQualityModes.LanUnlimited;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DEVMODEW
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmDeviceName;
+        public ushort dmSpecVersion;
+        public ushort dmDriverVersion;
+        public ushort dmSize;
+        public ushort dmDriverExtra;
+        public uint dmFields;
+        public int dmPositionX;
+        public int dmPositionY;
+        public uint dmDisplayOrientation;
+        public uint dmDisplayFixedOutput;
+        public short dmColor;
+        public short dmDuplex;
+        public short dmYResolution;
+        public short dmTTOption;
+        public short dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmFormName;
+        public ushort dmLogPixels;
+        public uint dmBitsPerPel;
+        public uint dmPelsWidth;
+        public uint dmPelsHeight;
+        public uint dmDisplayFlags;
+        public uint dmDisplayFrequency;
+        public uint dmICMMethod;
+        public uint dmICMIntent;
+        public uint dmMediaType;
+        public uint dmDitherType;
+        public uint dmReserved1;
+        public uint dmReserved2;
+        public uint dmPanningWidth;
+        public uint dmPanningHeight;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplaySettingsW(string? lpszDeviceName, int iModeNum, ref DEVMODEW lpDevMode);
+
+    private static int QueryDisplayMaxRefreshRate()
+    {
+        try
+        {
+            var dm = new DEVMODEW { dmSize = (ushort)Marshal.SizeOf<DEVMODEW>() };
+            if (EnumDisplaySettingsW(null, -1, ref dm) && dm.dmDisplayFrequency >= 60)
+                return Math.Clamp((int)dm.dmDisplayFrequency, 60, 240);
+        }
+        catch { }
+        return 120;
+    }
+
     private static int EffectiveFps(int baseFps, StreamNetworkTier tier, uint rttMs, int congLevel, ClientStreamQualityConfig q)
     {
+        if (IsLanUnlimitedActive(tier, q))
+            return QueryDisplayMaxRefreshRate();
         int cap = tier switch
         {
             StreamNetworkTier.Lan => Math.Clamp(baseFps, 20, 60),
@@ -383,7 +444,7 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
         };
         cap = q.Mode switch
         {
-            1 or StreamQualityModes.Locked => Math.Min(cap, 60),
+            1 or StreamQualityModes.Locked or StreamQualityModes.LanUnlimited => Math.Min(cap, 60),
             2 => Math.Min(cap, 45),
             3 => Math.Min(cap, 30),
             4 => Math.Min(cap, 24),
@@ -397,6 +458,12 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
     private static int ComputeBitrate(int width, int height, int fps, StreamNetworkTier tier, uint rttMs, int congLevel, ClientStreamQualityConfig q, bool originalRamp)
     {
         long pixels = (long)width * height;
+        if (IsLanUnlimitedActive(tier, q))
+        {
+            double fpsScale = Math.Max(60, fps) / 60.0;
+            long raw = (long)(Math.Max(1L, pixels) * 14.0 * fpsScale);
+            return (int)Math.Clamp(raw, 24_000_000L, 200_000_000L);
+        }
         double fpsFactor = 0.25 + 0.75 * (Math.Clamp(fps, 20, 60) / 60.0);
         int bps = tier switch
         {
@@ -408,7 +475,7 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
         };
         bps = q.Mode switch
         {
-            1 or StreamQualityModes.Locked => Math.Min(
+            1 or StreamQualityModes.Locked or StreamQualityModes.LanUnlimited => Math.Min(
                 tier switch
                 {
                     StreamNetworkTier.Lan => 16_000_000,
@@ -467,6 +534,9 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
         const int MaxIdleRefinePasses = 6;
         const int IdleRefineStartMs = 160;
         const int IdleRefineDoneBytes = 512;
+        int pendingSmallResizeW = 0;
+        int pendingSmallResizeH = 0;
+        int pendingSmallResizeHits = 0;
 
         try
         {
@@ -511,16 +581,51 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
                         {
                             lock (_sync)
                             {
-                                if (MathF.Abs(curLogW - _logicalWidth) > 2f ||
-                                    MathF.Abs(curLogH - _logicalHeight) > 2f ||
-                                    Math.Abs(vis.Width - _physicalWidth) > 2 ||
-                                    Math.Abs(vis.Height - _physicalHeight) > 2)
+                                int dw = Math.Abs(vis.Width - _physicalWidth);
+                                int dh = Math.Abs(vis.Height - _physicalHeight);
+                                bool changed = MathF.Abs(curLogW - _logicalWidth) > 2f ||
+                                               MathF.Abs(curLogH - _logicalHeight) > 2f ||
+                                               dw > 2 ||
+                                               dh > 2;
+                                if (!changed)
                                 {
-                                    _logicalWidth = curLogW;
-                                    _logicalHeight = curLogH;
-                                    _physicalWidth = vis.Width;
-                                    _physicalHeight = vis.Height;
-                                    _reconfigRequested = true;
+                                    pendingSmallResizeW = 0;
+                                    pendingSmallResizeH = 0;
+                                    pendingSmallResizeHits = 0;
+                                }
+                                else
+                                {
+                                    // Small (<= 32px) bounds deltas can occur transiently when a headless / monitor-off
+                                    // DWM falls back between DWMWA_EXTENDED_FRAME_BOUNDS and GetWindowRect (~14x7px).
+                                    // Require 2 consecutive matching ticks before committing a small bounds change.
+                                    bool isSmallDelta = dw <= 32 && dh <= 32;
+                                    bool commit = !isSmallDelta;
+                                    if (isSmallDelta)
+                                    {
+                                        if (Math.Abs(vis.Width - pendingSmallResizeW) <= 2 &&
+                                            Math.Abs(vis.Height - pendingSmallResizeH) <= 2)
+                                        {
+                                            pendingSmallResizeHits++;
+                                        }
+                                        else
+                                        {
+                                            pendingSmallResizeW = vis.Width;
+                                            pendingSmallResizeH = vis.Height;
+                                            pendingSmallResizeHits = 1;
+                                        }
+                                        commit = pendingSmallResizeHits >= 2;
+                                    }
+                                    if (commit)
+                                    {
+                                        _logicalWidth = curLogW;
+                                        _logicalHeight = curLogH;
+                                        _physicalWidth = vis.Width;
+                                        _physicalHeight = vis.Height;
+                                        _reconfigRequested = true;
+                                        pendingSmallResizeW = 0;
+                                        pendingSmallResizeH = 0;
+                                        pendingSmallResizeHits = 0;
+                                    }
                                 }
                             }
                         }
@@ -548,7 +653,7 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
                 bool relay = tier == StreamNetworkTier.WanRelay;
                 var budget = ActiveBudget;
                 var q = _clientQuality;
-                bool originalRelay = relay && q.Mode == 1 && budget != null && !_isFloatingPopover;
+                bool originalRelay = relay && (q.Mode == 1 || q.Mode == StreamQualityModes.LanUnlimited) && budget != null && !_isFloatingPopover;
                 bool originalRamp = originalRelay && budget is
                     { MaxLongEdge: 2560, MaxFps: 30, MaxBitrateKbps: 1200 or 2600 or 4900 };
                 // During Original's timed ramp RTT only sets cadence. All other
@@ -599,7 +704,9 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
                     int detailFps = (int)Math.Round(bitrate / (pixels * 0.105), MidpointRounding.AwayFromZero);
                     effFps = Math.Min(effFps, Math.Clamp(detailFps, 6, 18));
                 }
-                bool wantHevc = !q.HevcUnsupported && !_isFloatingPopover && (tier.PrefersHevc() || q.PreferHevc || q.Mode is 3 or 4);
+                bool wantHevc = !q.HevcUnsupported && !_isFloatingPopover &&
+                    (tier.PrefersHevc() || q.PreferHevc || q.Mode is 3 or 4 ||
+                     (IsLanUnlimitedActive(tier, q) && Math.Max(dims.EncW, dims.EncH) > 4096));
                 byte preferredCodec = wantHevc ? (byte)2 : (byte)1;
                 // Match the native MFT's bitrate floor and compare the requested codec, since
                 // an unavailable HEVC encoder may have fallen back to H.264.

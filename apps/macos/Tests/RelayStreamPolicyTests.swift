@@ -187,7 +187,8 @@ enum RelayStreamPolicyTests {
     }
 
     static func checkLockedOriginal() {
-        precondition(StreamQualityMode.allCases.map(\.rawValue) == [0, 1, 5, 2, 3, 4])
+        precondition(StreamQualityMode.visibleCases(includeLanUnlimited: false).map(\.rawValue) == [0, 1, 5, 2, 3, 4])
+        precondition(StreamQualityMode.allCases.map(\.rawValue) == [0, 1, 5, 2, 3, 4, 99])
         let engine = ScreenCaptureEngine()
         let desktop = CGSize(width: 2560, height: 1440)
         let locked = ClientStreamQualityConfig(mode: .locked, maxLongEdge: 2560, maxFPS: 60, maxBitrateKbps: 8500)
@@ -564,6 +565,32 @@ enum RelayStreamPolicyTests {
         direct.advance()
         direct.advance()
         precondition(direct.level == 0 && direct.nextDelayMs == nil)
+
+        // LAN Unlimited (quality_mode = 99) tests
+        precondition(StreamQualityMode.lanUnlimited.rawValue == 99)
+        precondition(!StreamQualityMode.visibleCases(includeLanUnlimited: false).contains(.lanUnlimited))
+        precondition(StreamQualityMode.visibleCases(includeLanUnlimited: true).contains(.lanUnlimited))
+
+        let lanUnlimitedEngine = ScreenCaptureEngine()
+        lanUnlimitedEngine.networkTier = .lan
+        lanUnlimitedEngine.dynamicResolutionEnabled = true
+        lanUnlimitedEngine.captureScaleFactor = 2.0
+        lanUnlimitedEngine.clientQuality = ClientStreamQualityConfig(mode: .lanUnlimited, maxLongEdge: 1920, maxFPS: 30, maxBitrateKbps: 4000)
+        let native5k = lanUnlimitedEngine.effectiveEncodeDimensions(for: CGSize(width: 2560, height: 1440))
+        precondition(native5k == (5120, 2880), "LAN Unlimited must preserve 1:1 5K pixels and ignore dynamicResolution/maxLongEdge, got \(native5k)")
+        let lanFps = lanUnlimitedEngine.effectiveTargetFPS(baseFPS: 30, encodedPixels: 5120 * 2880)
+        precondition(lanFps >= 60, "LAN Unlimited must uncap FPS, got \(lanFps)")
+        let lanBps = lanUnlimitedEngine.computeTargetBitrate(width: 5120, height: 2880, fps: lanFps)
+        precondition(lanBps > 16_000_000, "LAN Unlimited must uncap 16 Mbps ceiling, got \(lanBps)")
+        precondition(lanUnlimitedEngine.idleRefinementDelay(frameInterval: 1.0 / 60.0) == nil)
+
+        // Non-LAN must NOT use Unlimited (falls back to High limits)
+        lanUnlimitedEngine.networkTier = .wanDirect
+        let wanDims = lanUnlimitedEngine.effectiveEncodeDimensions(for: CGSize(width: 2560, height: 1440))
+        precondition(wanDims.w <= 2560, "Mode 99 on WAN must fall back to WAN limits, got \(wanDims)")
+        let wanFps = lanUnlimitedEngine.effectiveTargetFPS(baseFPS: 60, encodedPixels: wanDims.w * wanDims.h)
+        precondition(wanFps <= 45, "Mode 99 on WAN must respect WAN FPS cap, got \(wanFps)")
+
         print("macOS relay stream policy tests passed")
     }
 }
