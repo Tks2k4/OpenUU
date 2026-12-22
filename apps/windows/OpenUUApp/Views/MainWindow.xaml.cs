@@ -3144,34 +3144,20 @@ public partial class MainWindow : Window
             });
         }
 
-        // Evenly spaced presets: equal-width cells regardless of label length.
-        var presets = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = 3, Margin = new Thickness(-4, 0, -4, 0) };
+        // Flow-wrapping preset bar so buttons never clip at any window width or locale length.
+        var presets = new System.Windows.Controls.WrapPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            Margin = new Thickness(0, 10, -8, -8)
+        };
         presets.Children.Add(CreateDiagPresetButton("\uE7F4", L10n.T("diag.btn_lock_high"), evaluated.RecommendHighClarityPreset, StreamQualityModes.Locked));
         presets.Children.Add(CreateDiagPresetButton("\uE945", L10n.T("diag.btn_smooth_anti_lag"), evaluated.RecommendSmoothPreset, 3));
         presets.Children.Add(CreateDiagPresetButton("\uE713", L10n.T("diag.btn_auto_balanced"), false, 0));
 
-        if (_diagWideLayout)
-        {
-            var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(labelCol, 0);
-            g.Children.Add(labelCol);
-            presets.MinWidth = 390;
-            presets.Margin = new Thickness(12, 0, -4, 0);
-            presets.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(presets, 1);
-            g.Children.Add(presets);
-            card.Child = g;
-        }
-        else
-        {
-            var sp = new StackPanel();
-            sp.Children.Add(labelCol);
-            presets.Margin = new Thickness(-4, 10, -4, 0);
-            sp.Children.Add(presets);
-            card.Child = sp;
-        }
+        var sp = new StackPanel();
+        sp.Children.Add(labelCol);
+        sp.Children.Add(presets);
+        card.Child = sp;
         DiagResultStackPanel.Children.Add(card);
     }
 
@@ -3182,11 +3168,10 @@ public partial class MainWindow : Window
             Style = (Style)FindResource(recommended ? "PrimaryButtonStyle" : "SecondaryButtonStyle"),
             Content = CreateDiagButtonContent(glyph, text),
             FontSize = 12,
-            Margin = new Thickness(4, 0, 4, 0),
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 0, 8, 8),
             HorizontalContentAlignment = System.Windows.HorizontalAlignment.Center
         };
-        btn.Padding = recommended ? new Thickness(10, 7, 10, 7) : new Thickness(9, 6, 9, 6);
+        btn.Padding = recommended ? new Thickness(12, 7, 12, 7) : new Thickness(11, 6, 11, 6);
         btn.Click += (_, _) => _state.ApplyDiagQualityOptimization(mode, preferHevc: true);
         return btn;
     }
@@ -3507,10 +3492,14 @@ public partial class MainWindow : Window
         Grid.SetColumn(titleTxt, 1);
         titleRow.Children.Add(titleTxt);
 
-        var actRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var actRow = new System.Windows.Controls.WrapPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         for (int i = 0; i < actions.Length; i++)
         {
-            actions[i].Margin = new Thickness(i == 0 ? 0 : 8, 0, 0, 0);
+            actions[i].Margin = new Thickness(0, 0, 8, 6);
             actRow.Children.Add(actions[i]);
         }
 
@@ -3521,7 +3510,7 @@ public partial class MainWindow : Window
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             Grid.SetColumn(titleRow, 0);
             g.Children.Add(titleRow);
-            actRow.Margin = new Thickness(12, 0, 0, 0);
+            actRow.Margin = new Thickness(12, 0, -8, -6);
             Grid.SetColumn(actRow, 1);
             g.Children.Add(actRow);
             return g;
@@ -3529,7 +3518,7 @@ public partial class MainWindow : Window
 
         var sp = new StackPanel();
         sp.Children.Add(titleRow);
-        actRow.Margin = new Thickness(38, 10, 0, 0);
+        actRow.Margin = new Thickness(38, 10, -8, -6);
         actRow.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
         sp.Children.Add(actRow);
         return sp;
