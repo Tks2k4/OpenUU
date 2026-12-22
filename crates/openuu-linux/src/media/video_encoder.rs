@@ -69,7 +69,7 @@ pub fn compute_stream_params(
     let mut enc_h = native_h;
 
     let locked = q.mode == LOCKED_ORIGINAL;
-    let lan_unlimited = tier == StreamNetworkTier::Lan && q.mode == LAN_UNLIMITED;
+    let lan_unlimited = tier != StreamNetworkTier::WanRelay && q.mode == LAN_UNLIMITED;
     if is_popover {
         if enc_w < 128 || enc_h < 128 {
             let scale = (128.0f32 / enc_w as f32).max(128.0f32 / enc_h as f32);

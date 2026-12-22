@@ -335,7 +335,9 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @un
     var clientQuality: ClientStreamQualityConfig = .default
     var relayBudget: RelayStreamBudget?
     // Direct paths can have a temporary startup or congestion budget.
-    private var activeTransportBudget: RelayStreamBudget? { networkTier == .lan ? nil : relayBudget }
+    private var activeTransportBudget: RelayStreamBudget? {
+        (networkTier == .lan || isLanUnlimitedActive) ? nil : relayBudget
+    }
     private var directRTT: DirectRTTProfile?
     private var directProfile: DirectRTTProfile { directRTT ?? .resolve(linkRTTMs) }
     private var pendingDirectResize: DispatchWorkItem?
@@ -350,7 +352,7 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @un
     private var encoderGeneration: UInt64 = 0
     private var activeEncoderRequestedHEVC: Bool = false
     private var isLanUnlimitedActive: Bool {
-        networkTier == .lan && clientQuality.mode == .lanUnlimited
+        networkTier != .wanRelay && clientQuality.mode == .lanUnlimited
     }
 
     private static func displayMaxRefreshRate() -> Int {
@@ -510,7 +512,7 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @un
     }
 
     private var directDetail: Bool {
-        networkTier == .wanDirect && (clientQuality.mode == .high || clientQuality.mode == .locked || clientQuality.mode == .lanUnlimited) && !isFloatingPopover
+        networkTier == .wanDirect && (clientQuality.mode == .high || clientQuality.mode == .locked) && !isFloatingPopover
     }
 
     private var coalesceKeyframes: Bool {

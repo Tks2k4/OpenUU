@@ -4,6 +4,38 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.13.0-exp.4] - 2026-12-21 (Beta Pre-release)
+
+### English
+
+**Expanded opt-in Unlimited Quality (`quality_mode = 99`) to all non-relay Direct/P2P connections (LAN, Iroh Direct, Tailscale Direct, WebRTC P2P), fixed Beta prerelease version reporting (`exp.4`), plus proxy window resize stability, Debug HUD link display, and Windows layout fixes.**
+
+#### 1. Opt-in Direct/P2P Unlimited Quality Mode (`quality_mode = 99`, Desktop)
+- **Manual opt-in in Settings (macOS, Windows, Linux).** Added a **Show Unlimited option in Quality menu (Direct/P2P only)** toggle (disabled by default) in Settings. When manually enabled, the **Unlimited** option appears in the proxy window quality menu for **all direct / non-relay links** (LAN, Iroh Direct, Tailscale Direct, WebRTC P2P). Relay links hide it and automatically fall back to Original (`1`).
+- **Native 1:1 uncapped direct streaming.** When active on a direct/P2P link, the Host completely ignores dynamic resolution, `3200px`/`2560px` long-edge caps, transport budgets, and congestion downscaling: streams native 1:1 physical pixels (auto-switching to HEVC above `4096px`), uncapped display refresh rate (event-driven, up to `240 Hz`), and high bitrate (`24–200 Mbps`).
+
+#### 2. Beta Version Tag Fix
+- **Synced prerelease tag to `exp.4`.** Fixed in-app Beta version strings across macOS, Windows, Linux, Android, and iOS so the updater no longer reports an outdated `exp.2` version on launch.
+
+#### 3. Proxy Window Resize Stability, Debug HUD Link Info & Windows Layout
+- **Anti-oscillation resize policy (macOS) & headless Windows resize clamping.** Extracted `ProxyWindowResizePolicy` and hardened Windows `InputInjector.ResizeWindow` to prevent aspect-ratio bounce when resizing against Full Desktop or monitor-off/headless Windows hosts.
+- **Live link route in Debug HUD (macOS & Windows) & Windows button wrapping (#79).** Added live connection route & RTT display (`Link: LAN / P2P / Relay`) inside the video debug HUD across all locales, and wrapped Windows action buttons to prevent clipping.
+
+### 简体中文
+
+**手动开启的「无限制画质（`quality_mode = 99`）」放宽至所有非中继直连/P2P 链路（局域网、Iroh 直连、Tailscale 直连、WebRTC P2P），修复 Beta 版本号显示为 `exp.2` 导致重复提示更新的问题，并包含缩放防抖、调试浮窗链路展示与 Windows 布局修复。**
+
+#### 1. 直连 / P2P 无限制画质档位（`quality_mode = 99`，桌面端）
+- **设置页手动开启门槛（macOS / Windows / Linux）。** 在设置页新增默认关闭的「在画质菜单中显示『无限制』档位（仅直连/P2P）」开关；开启后，只要当前为**非中继直连**（局域网 / Iroh 直连 / Tailscale 直连 / WebRTC P2P），代理窗口画质菜单即显示「无限制」选项；若走中继则隐藏并自动回退至「原画」。
+- **1:1 原生满刷高强度直传。** 开启后被控端完全无视动态分辨率、`3200px`/`2560px` 长边限制、传输预算与拥塞降级：严格按原生物理像素 1:1 采集编码（长边 `> 4096px` 自动切 HEVC）、跟随显示器刷新率（事件驱动，最高 `240 Hz`）、码率放开至 `24–200 Mbps`。
+
+#### 2. 修复 Beta 版本号与重复更新提醒
+- **同步 `prereleaseTag` 为 `exp.4`。** 修复 macOS / Windows / Linux / Android / iOS 内置 Beta 版本号仍为 `exp.2` 导致每次打开都提示更新的问题。
+
+#### 3. 代理窗口缩放防抖、调试浮窗链路展示与 Windows 界面修复
+- **缩放防抖与 Windows 熄屏/无头宿主保护。** 抽离 `ProxyWindowResizePolicy` 并强化 Windows `InputInjector.ResizeWindow` 边界裁切，修复拖拽或双击缩放时来回抖动的问题。
+- **视频调试浮窗新增实时连接链路 + Windows 按钮自动换行（#79）。** 全语种调试浮窗新增第 4 行实时链路与延迟展示，并修复窄窗下操作按钮裁切。
+
 ## [v0.13.0-exp.3] - 2026-12-21 (Beta Pre-release)
 
 ### English

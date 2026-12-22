@@ -378,7 +378,7 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
     }
 
     private static bool IsLanUnlimitedActive(StreamNetworkTier tier, ClientStreamQualityConfig q)
-        => tier == StreamNetworkTier.Lan && q.Mode == StreamQualityModes.LanUnlimited;
+        => tier != StreamNetworkTier.WanRelay && q.Mode == StreamQualityModes.LanUnlimited;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct DEVMODEW
@@ -652,8 +652,8 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
 
                 var tier = _networkTier;
                 bool relay = tier == StreamNetworkTier.WanRelay;
-                var budget = ActiveBudget;
                 var q = _clientQuality;
+                var budget = IsLanUnlimitedActive(tier, q) ? null : ActiveBudget;
                 bool originalRelay = relay && (q.Mode == 1 || q.Mode == StreamQualityModes.LanUnlimited) && budget != null && !_isFloatingPopover;
                 bool originalRamp = originalRelay && budget is
                     { MaxLongEdge: 2560, MaxFps: 30, MaxBitrateKbps: 1200 or 2600 or 4900 };

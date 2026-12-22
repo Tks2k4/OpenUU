@@ -1035,19 +1035,19 @@ enum L10n {
         "quality.smooth.detail": Entry(zhHans: "降画质省流（720P · 30帧）", zhHant: "降畫質省流（720P · 30fps）", en: "Data saver (720P · 30 FPS)"),
         "quality.low.detail": Entry(zhHans: "弱网超低码率（540P · 24帧）", zhHant: "弱網超低位元率（540P · 24fps）", en: "Ultra-low bitrate (540P · 24 FPS)"),
         "quality.lan_unlimited.detail": Entry(
-            zhHans: "仅局域网：1:1 原生分辨率 · 满刷无上限 · 无视动态分辨率（高带宽高负载）",
-            zhHant: "僅區域網路：1:1 原生解析度 · 滿刷無上限 · 無視動態解析度（高頻寬高負載）",
-            en: "LAN only: native 1:1 resolution, uncapped display refresh rate & bitrate, ignores dynamic resolution"
+            zhHans: "直连/P2P 专享：1:1 原生分辨率 · 满刷无上限 · 无视动态分辨率（高带宽高负载）",
+            zhHant: "直連/P2P 專享：1:1 原生解析度 · 滿刷無上限 · 無視動態解析度（高頻寬高負載）",
+            en: "Direct/P2P only: native 1:1 resolution, uncapped display refresh rate & bitrate, ignores dynamic resolution"
         ),
         "settings.lan_unlimited_quality": Entry(
-            zhHans: "在画质菜单中显示「局域网无限制」档位（高带宽/高功耗）",
-            zhHant: "在畫質選單中顯示「區域網路無限制」檔位（高頻寬/高功耗）",
-            en: "Show LAN Unlimited option in Quality menu (high bandwidth & power)"
+            zhHans: "在画质菜单中显示「无限制」档位（仅直连/P2P，高带宽/高功耗）",
+            zhHant: "在畫質選單中顯示「無限制」檔位（僅直連/P2P，高頻寬/高功耗）",
+            en: "Show Unlimited option in Quality menu (Direct/P2P only, high bandwidth & power)"
         ),
         "settings.lan_unlimited_quality_hint": Entry(
-            zhHans: "仅局域网连接生效：开启后可选择「无限制」画质，完全无视动态分辨率，1:1 原生像素满刷高强度直传。",
-            zhHant: "僅區域網路連線生效：開啟後可選擇「無限制」畫質，完全無視動態解析度，以 1:1 原生像素滿刷高強度直傳。",
-            en: "LAN connections only: ignores dynamic resolution and streams native 1:1 pixels at full display refresh rate and high bitrate."
+            zhHans: "仅局域网或 P2P 直连（不走中继）生效：开启后可选择「无限制」画质，完全无视动态分辨率，1:1 原生像素满刷高强度直传。",
+            zhHant: "僅區域網路或 P2P 直連（不走中繼）生效：開啟後可選擇「無限制」畫質，完全無視動態解析度，以 1:1 原生像素滿刷高強度直傳。",
+            en: "Direct LAN/P2P connections only (not relay): ignores dynamic resolution and streams native 1:1 pixels at full display refresh rate and high bitrate."
         ),
         "settings.max_fps": Entry(zhHans: "最高帧率档位:", zhHant: "最高幀率檔位:", en: "Max Frame Rate:"),
         "settings.fps_30": Entry(zhHans: "30 FPS (省流最稳)", zhHant: "30 FPS (省流最穩)", en: "30 FPS (Stable)"),

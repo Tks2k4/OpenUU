@@ -225,10 +225,10 @@ impl RemotePeerSession {
         }
     }
 
-    pub fn is_lan(&self) -> bool {
+    pub fn is_direct_or_lan(&self) -> bool {
         self.state
             .lock()
-            .map(|g| crate::models::StreamNetworkTier::from_link_mode(&g.link_mode) == crate::models::StreamNetworkTier::Lan)
+            .map(|g| crate::models::StreamNetworkTier::from_link_mode(&g.link_mode) != crate::models::StreamNetworkTier::WanRelay)
             .unwrap_or(true)
     }
 
@@ -245,7 +245,7 @@ impl RemotePeerSession {
 
     pub fn set_quality_mode(&self, mode: u32) {
         let mut mode = ClientStreamQualityConfig::preset(mode).mode;
-        if mode == crate::models::LAN_UNLIMITED && !self.is_lan() {
+        if mode == crate::models::LAN_UNLIMITED && !self.is_direct_or_lan() {
             mode = 1;
         }
         if let Ok(mut st) = self.state.lock() {
@@ -398,7 +398,7 @@ impl RemotePeerSession {
                             }
                             if st.quality_mode == crate::models::LAN_UNLIMITED
                                 && crate::models::StreamNetworkTier::from_link_mode(&link_mode)
-                                    != crate::models::StreamNetworkTier::Lan
+                                    == crate::models::StreamNetworkTier::WanRelay
                             {
                                 st.quality_mode = 1;
                                 downgraded_from_unlimited = true;

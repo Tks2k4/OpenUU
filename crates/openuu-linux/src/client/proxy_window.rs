@@ -604,10 +604,10 @@ impl SessionWindowController {
             (3, tr("画质: 流畅", "Quality: Smooth")),
             (4, tr("画质: 省流", "Quality: Saver")),
         ];
-        if self.prefs.borrow().lan_unlimited_quality && self.session.is_lan() {
+        if self.prefs.borrow().lan_unlimited_quality && self.session.is_direct_or_lan() {
             quality_choices.push((
                 crate::models::LAN_UNLIMITED,
-                tr("画质: 无限制 (局域网)", "Quality: Unlimited (LAN)"),
+                tr("画质: 无限制 (直连/P2P)", "Quality: Unlimited (Direct/P2P)"),
             ));
         }
         let quality_labels: Vec<&str> = quality_choices.iter().map(|(_, label)| *label).collect();

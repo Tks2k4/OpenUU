@@ -713,8 +713,8 @@ impl MainWindow {
         dyn_res_chk.set_active(self.prefs.borrow().dynamic_resolution);
 
         let lan_unlimited_chk = gtk4::CheckButton::with_label(tr(
-            "在画质菜单中显示「局域网无限制」档位（仅局域网，1:1原生满刷高负载）",
-            "Show LAN Unlimited option in Quality menu (LAN only, native 1:1 uncapped)",
+            "在画质菜单中显示「无限制」档位（仅局域网/P2P直连，1:1原生满刷高负载）",
+            "Show Unlimited option in Quality menu (Direct/P2P only, native 1:1 uncapped)",
         ));
         lan_unlimited_chk.set_active(self.prefs.borrow().lan_unlimited_quality);
 

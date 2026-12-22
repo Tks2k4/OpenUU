@@ -69,7 +69,8 @@ final class RemotePeerSession: ObservableObject, Identifiable {
     }
 
     func applyStreamQuality(mode: StreamQualityMode, preferHEVC: Bool = true) {
-        let effectiveMode: StreamQualityMode = (mode == .lanUnlimited && (!lanUnlimitedQualityEnabled || isWanMode)) ? .high : mode
+        let isRelay = link?.tier == .wanRelay
+        let effectiveMode: StreamQualityMode = (mode == .lanUnlimited && (!lanUnlimitedQualityEnabled || isRelay)) ? .high : mode
         self.qualityMode = effectiveMode
         self.preferHEVC = preferHEVC
         broadcastToSessionProxies(ParentToProxyControl(kind: .setQualityMode, uint32Value: effectiveMode.rawValue))
@@ -280,7 +281,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                         self.isWanMode = wan
                         self.broadcastToSessionProxies(ParentToProxyControl(kind: .setWanJitterMode, boolValue: wan))
                     }
-                    if wan && self.qualityMode == .lanUnlimited {
+                    if tier == .wanRelay && self.qualityMode == .lanUnlimited {
                         self.applyStreamQuality(mode: .high, preferHEVC: self.preferHEVC)
                     }
                     if let os = evt.peer_os?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),

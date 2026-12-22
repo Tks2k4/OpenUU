@@ -277,7 +277,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
     public void SetLanUnlimitedQualityEnabled(bool enabled)
     {
         LanUnlimitedQualityEnabled = enabled;
-        bool available = enabled && _lastLinkTier == StreamNetworkTier.Lan;
+        bool available = enabled && _lastLinkTier != StreamNetworkTier.WanRelay;
         foreach (var win in _proxyWindows.Values)
             win.SetLanUnlimitedAvailable(available);
         if (!enabled && QualityMode == StreamQualityModes.LanUnlimited)
@@ -288,7 +288,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
     {
         uint normalized = StreamQualityModes.Normalize(mode);
         if (normalized == StreamQualityModes.LanUnlimited &&
-            (!LanUnlimitedQualityEnabled || _lastLinkTier != StreamNetworkTier.Lan))
+            (!LanUnlimitedQualityEnabled || _lastLinkTier == StreamNetworkTier.WanRelay))
         {
             normalized = 1u;
         }
@@ -562,10 +562,10 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
                             }
                         }
                         VideoRouter.SetWanJitterMode(tier != StreamNetworkTier.Lan);
-                        bool unlimitedAvailable = LanUnlimitedQualityEnabled && tier == StreamNetworkTier.Lan;
+                        bool unlimitedAvailable = LanUnlimitedQualityEnabled && tier != StreamNetworkTier.WanRelay;
                         foreach (var win in _proxyWindows.Values)
                             win.SetLanUnlimitedAvailable(unlimitedAvailable);
-                        if (tier != StreamNetworkTier.Lan && QualityMode == StreamQualityModes.LanUnlimited)
+                        if (tier == StreamNetworkTier.WanRelay && QualityMode == StreamQualityModes.LanUnlimited)
                             ApplyStreamQuality(1u, PreferHevc);
                         LinkBadge = tier.RouteLabel(evt.LinkTransport, rtt);
                         OnStateMutated?.Invoke();
@@ -1024,7 +1024,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
         pw.SetLinkBadge(LinkBadge);
         pw.SetAudioMuted(_isAudioMuted);
         pw.SetQualityMode(QualityMode);
-        pw.SetLanUnlimitedAvailable(LanUnlimitedQualityEnabled && _lastLinkTier == StreamNetworkTier.Lan);
+        pw.SetLanUnlimitedAvailable(LanUnlimitedQualityEnabled && _lastLinkTier != StreamNetworkTier.WanRelay);
         pw.SetRemoteHostOs(_remoteHostOs);
         pw.SetHostScreenPower(_hostScreenPower);
         pw.OnToggleAudioMute = () => IsAudioMuted = !IsAudioMuted;
