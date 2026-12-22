@@ -4,6 +4,30 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.13.0-exp.5] - 2026-12-21 (Beta Pre-release)
+
+### English
+
+**Fixed Direct/P2P Unlimited Quality (`quality_mode = 99`) stuttering by exempting mode 99 on direct paths from `video_queue` forced stream-reset loops and tuning the Unlimited bitrate curve (`16–80 Mbps`, `1.35×` peak), while keeping strict native 1:1 resolution and uncapped display refresh rate.**
+
+#### 1. Direct/P2P Unlimited Quality Smoothness Fix (`quality_mode = 99`)
+- **Exempt Direct/P2P mode 99 from transport reset loops (`openuu-core`).** In `video_queue.rs`, direct (`VideoPath::Direct`) connections running `quality_mode = 99` now bypass `RelayRate` / `DirectBacklog` forced stream resets and use a 2× frame queue headroom, eliminating the infinite "drop P-frame → reset stream → resend giant IDR" stutter loop over Iroh P2P Direct (Relay paths remain strictly rate-controlled).
+- **Tuned Unlimited bitrate curve (`16–80 Mbps`, `1.35×` burst).** Replaced the overly aggressive `200 Mbps` (`400 Mbps` peak) ceiling with a balanced `pixels × 6.0` curve (`16–80 Mbps`) plus a bitrate-only congestion safety valve (never reducing native 1:1 resolution or display refresh rate) across macOS, Windows, and Linux.
+
+#### 2. Includes All `v0.13.0-exp.4` Updates
+- Opt-in **Unlimited Quality** toggle in Settings (all non-relay Direct/P2P links), synced Beta prerelease tag (`exp.5`), macOS `ProxyWindowResizePolicy` & Windows headless resize clamping, live link route in the Debug HUD, and Windows action button wrapping (#79).
+
+### 简体中文
+
+**修复直连 / P2P「无限制画质（`quality_mode = 99`）」下的卡顿问题：解除传输层直连强制掐流重发 IDR 的死循环，并将无限制码率曲线调优至 `16–80 Mbps`（峰值 `1.35×`），在保持 1:1 原生像素与满刷清晰度的同时大幅降低 Iroh QUIC 拥塞。**
+
+#### 1. 直连 / P2P 无限制画质流畅度修复（`quality_mode = 99`）
+- **解除传输层直连掐流死循环（`openuu-core`）。** 在 `video_queue.rs` 中，直连路径（`VideoPath::Direct`）在 `quality_mode = 99` 下跳过 `RelayRate` / `DirectBacklog` 强制重置流熔断并扩充 2 倍发送队列缓冲，消除 Iroh P2P 直连下「丢 P 帧 → 掐断流 → 重发巨型 IDR」反复卡顿（中继链路仍保持完整限流保护）。
+- **码率曲线调优（`16–80 Mbps`，峰值 `1.35×`）。** 将原先过于激进的 `200 Mbps`（峰值 `400 Mbps`）调整为 `pixels × 6.0` 甜点区间（`16–80 Mbps`），并在出现短暂拥堵时仅温和让渡码率、绝不降 1:1 原生分辨率与刷新率（macOS / Windows / Linux 同步更新）。
+
+#### 2. 包含 `v0.13.0-exp.4` 全部更新
+- 设置页手动开启的直连/P2P「无限制」画质档位、Beta 版本号同步（`exp.5`）、macOS 代理窗口缩放防抖与 Windows 熄屏/无头宿主边界保护、视频调试浮窗实时链路展示，以及 Windows 按钮换行修复（#79）。
+
 ## [v0.13.0-exp.4] - 2026-12-21 (Beta Pre-release)
 
 ### English

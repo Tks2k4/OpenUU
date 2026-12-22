@@ -153,8 +153,13 @@ pub fn compute_stream_params(
     if lan_unlimited {
         let fps = base_fps.max(120);
         let pixels = (enc_w as u64) * (enc_h as u64);
-        let fps_scale = (fps.max(60) as f64) / 60.0;
-        let kbps = (((pixels as f64 * 14.0 * fps_scale) / 1000.0) as u32).clamp(24_000, 200_000);
+        let fps_scale = 0.75 + 0.25 * (fps.clamp(60, 240) as f64 / 60.0);
+        let mut kbps = (((pixels as f64 * 6.0 * fps_scale) / 1000.0) as u32).clamp(16_000, 80_000);
+        if cong_level == 1 {
+            kbps = (kbps * 80 / 100).max(12_000);
+        } else if cong_level >= 2 {
+            kbps = (kbps * 65 / 100).max(12_000);
+        }
         let want_hevc = !q.hevc_unsupported
             && !is_popover
             && (q.prefer_hevc || enc_w.max(enc_h) > 4096)

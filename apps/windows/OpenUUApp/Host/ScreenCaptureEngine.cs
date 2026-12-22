@@ -461,9 +461,11 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
         long pixels = (long)width * height;
         if (IsLanUnlimitedActive(tier, q))
         {
-            double fpsScale = Math.Max(60, fps) / 60.0;
-            long raw = (long)(Math.Max(1L, pixels) * 14.0 * fpsScale);
-            return (int)Math.Clamp(raw, 24_000_000L, 200_000_000L);
+            double fpsScale = 0.75 + 0.25 * (Math.Clamp(fps, 60, 240) / 60.0);
+            long raw = Math.Clamp((long)(Math.Max(1L, pixels) * 6.0 * fpsScale), 16_000_000L, 80_000_000L);
+            if (congLevel == 1) raw = (long)(raw * 0.80);
+            else if (congLevel >= 2) raw = (long)(raw * 0.65);
+            return (int)Math.Max(12_000_000L, raw);
         }
         double fpsFactor = 0.25 + 0.75 * (Math.Clamp(fps, 20, 60) / 60.0);
         int bps = tier switch

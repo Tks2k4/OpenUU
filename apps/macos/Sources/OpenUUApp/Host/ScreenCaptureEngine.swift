@@ -1204,7 +1204,7 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @un
     func applyDynamicBitrateProperties(session: VTCompressionSession, width: Int32, height: Int32, fps: Int) {
         let targetBitrate = computeTargetBitrate(width: width, height: height, fps: fps)
         let burstMultiplier: Double = if isLanUnlimitedActive {
-            2.0
+            1.35
         } else if networkTier == .wanRelay {
             1.15
         } else {
@@ -1244,9 +1244,15 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @un
 
     private func targetBitrate(pixels: Int, fps: Int) -> Int {
         if isLanUnlimitedActive {
-            let fpsScale = Double(max(60, fps)) / 60.0
-            let raw = Int(Double(max(1, pixels)) * 14.0 * fpsScale)
-            return max(24_000_000, min(200_000_000, raw))
+            let fpsScale = 0.75 + 0.25 * (Double(max(60, min(240, fps))) / 60.0)
+            var raw = Int(Double(max(1, pixels)) * 6.0 * fpsScale)
+            raw = max(16_000_000, min(80_000_000, raw))
+            if congestionLevel == 1 {
+                raw = Int(Double(raw) * 0.80)
+            } else if congestionLevel >= 2 {
+                raw = Int(Double(raw) * 0.65)
+            }
+            return max(12_000_000, raw)
         }
         if !usesOriginalRelayRamp, let bps = originalRelayBitrate { return bps }
         // A lower cadence is intended to spend more bits on each frame.
